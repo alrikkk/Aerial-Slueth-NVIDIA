@@ -1,4 +1,4 @@
-## This file contains the data for the NVIDIA 6G Program, using Sionna
+## This file contains the data for the NVIDIA 6G Program, using Sionna 
 
 
 ``` detailed explaination of what was analysed and what my comouter will be able to do for this program made with GPT, made it check and run what i can do on my computer.
