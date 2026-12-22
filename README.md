@@ -1,6 +1,6 @@
 ## This file contains the data for the NVIDIA 6G Program, using Sionna 
 
-Detailed explaination of what was analysed and what my computer will be able to do for this program made with Agents, made it check and run what i can do on my computer while i am busy with other work.
+Detailed explaination of what was analysed and what my computer will be able to do for this program made with Agents, made it check and run and check wehther this project can be done on my computer while i was busy.
 
 ```
 
