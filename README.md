@@ -1,7 +1,7 @@
 ## This file contains the data for the NVIDIA 6G Program, using Sionna 
 
 
-``` detailed explaination of what was analysed and what my computer will be able to do for this program made with Agents, made it check and run what i can do on my computer while i am busy with other work.
+```detailed explaination of what was analysed and what my computer will be able to do for this program made with Agents, made it check and run what i can do on my computer while i am busy with other work.
 
 Your first NVIDIA 6G project: a wireless link lab
 Verdict, 9 December 2026: Build a Sionna Link Lab, a small local web app that runs reproducible wireless-link experiments and plots how bit-error rate changes as signal quality changes. The core Sionna PHY simulation ran on your M5 Mac's CPU. NVIDIA's CUDA-accelerated Aerial RAN stack and the Aerial Omniverse Digital Twin compute service are not local Mac projects: they need supported NVIDIA GPU/Linux environments. This is a simulation inspired by 5G/6G research, not a working cellular network or a claim of 6G performance.
