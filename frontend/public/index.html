@@ -8,28 +8,60 @@
   </head>
   <body>
     <header class="topbar">
-      <div>
-        <h1>Sionna Link Lab</h1>
-        <p class="subtitle">Reproducible uncoded AWGN PHY sweeps (CPU)</p>
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
+            <circle cx="10" cy="10" r="8.5" stroke="currentColor" stroke-width="1.5" />
+            <circle cx="10" cy="10" r="3.2" stroke="currentColor" stroke-width="1.5" />
+          </svg>
+        </span>
+        <div>
+          <h1>Sionna Link Lab</h1>
+          <p class="subtitle">Reproducible AWGN PHY sweeps on CPU</p>
+        </div>
       </div>
-      <div id="api-status" class="status-pill status-checking">
-        <span class="dot"></span>
-        <span>Checking API…</span>
+      <div class="topbar-actions">
+        <a
+          class="top-link"
+          href="https://github.com/alrikkk/Aerial-Slueth-NVIDIA"
+          target="_blank"
+          rel="noopener noreferrer"
+        >GitHub</a>
+        <button type="button" id="theme-toggle" class="theme-btn" aria-label="Toggle color theme" title="Toggle light/dark mode">
+          <svg width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <circle cx="10" cy="10" r="7.5" stroke="currentColor" stroke-width="1.5" />
+            <path d="M10 2.5a7.5 7.5 0 0 1 0 15V2.5Z" fill="currentColor" />
+          </svg>
+          <span id="theme-label">Light</span>
+        </button>
+        <div id="api-status" class="status-pill status-checking">
+          <span class="status-ring" aria-hidden="true"></span>
+          <span>Checking API</span>
+        </div>
       </div>
     </header>
 
     <main class="layout">
       <aside class="sidebar">
         <section class="card">
-          <h2>Experiment Parameters</h2>
+          <h2>Parameters</h2>
           <form id="sim-form">
-            <label>
-              Modulation
-              <select name="modulation" id="modulation">
-                <option value="qpsk">QPSK (2 bits/sym)</option>
-                <option value="16qam">16-QAM (4 bits/sym)</option>
-              </select>
-            </label>
+            <div class="grid-2">
+              <label>
+                Modulation
+                <select name="modulation" id="modulation">
+                  <option value="qpsk">QPSK (2 bits/sym)</option>
+                  <option value="16qam">16-QAM (4 bits/sym)</option>
+                </select>
+              </label>
+              <label>
+                Coding
+                <select name="coding" id="coding">
+                  <option value="uncoded">Uncoded (r=1.0)</option>
+                  <option value="ldpc">5G LDPC (r=1/2)</option>
+                </select>
+              </label>
+            </div>
 
             <div class="grid-3">
               <label>
@@ -86,7 +118,7 @@
           <div class="card-header">
             <div>
               <h2 id="chart-title">Bit-Error Rate (BER) vs. Eb/N0</h2>
-              <p id="chart-meta" class="muted">Run a simulation or pick a saved run to plot Monte Carlo vs. theoretical BER.</p>
+              <p id="chart-meta" class="muted">Run a simulation or pick a saved run to plot simulated vs. theoretical BER.</p>
             </div>
             <div class="chart-controls">
               <div id="chart-legend" class="legend"></div>
@@ -102,7 +134,7 @@
             <svg id="ber-chart" viewBox="0 0 760 390" role="img" aria-label="BER versus Eb/N0 log-scale plot"></svg>
             <div id="tooltip" class="tooltip" hidden></div>
           </div>
-          <p class="zoom-hint muted">Tip: scroll to zoom around cursor, drag to pan, or double-click chart to reset.</p>
+          <p class="zoom-hint muted">Scroll to zoom around cursor, drag to pan, double-click to reset. * marks points with fewer than 100 errors.</p>
 
           <div id="warnings-box" class="warning-box" hidden></div>
         </div>
@@ -113,7 +145,7 @@
         </div>
 
         <div class="card">
-          <h2 id="table-title">Results Table</h2>
+          <h2 id="table-title">Results</h2>
           <div class="table-wrap">
             <table id="results-table">
               <thead>
@@ -123,7 +155,7 @@
                   <th>Bits</th>
                   <th>Errors</th>
                   <th>Observed BER</th>
-                  <th>Theory BER</th>
+                  <th>Theory BER*</th>
                   <th>Status</th>
                 </tr>
               </thead>
@@ -137,10 +169,13 @@
         </div>
 
         <footer class="limitations">
-          <strong>Modeling assumptions &amp; limitations:</strong>
-          Uncoded Gray-mapped QPSK/16-QAM over an ideal AWGN channel simulated on CPU with Sionna PHY.
-          This does not model channel coding (LDPC), fading, MIMO, synchronization, or a real cellular network,
-          and is not a claim of 6G performance. Points with fewer than 100 bit errors carry high relative variance.
+          <p>
+            * Reference curves show the analytical <em>uncoded</em> AWGN BER for both uncoded and 5G LDPC (r=1/2, k=500, n=1000) runs.
+          </p>
+          <p>
+            Assumptions: Gray-mapped QPSK/16-QAM over ideal AWGN simulated on CPU with Sionna PHY.
+            No fading, MIMO, synchronization errors, or real cellular stack. Points with fewer than 100 bit errors have high relative variance.
+          </p>
         </footer>
       </section>
     </main>
