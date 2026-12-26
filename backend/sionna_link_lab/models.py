@@ -1,0 +1,142 @@
+"""Pydantic schemas and input bounds for Sionna Link Lab."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from sionna_link_lab.theory import bits_per_symbol
+
+Modulation = Literal["qpsk", "16qam"]
+
+MIN_EBNO_DB = -10.0
+MAX_EBNO_DB = 30.0
+MIN_STEP_DB = 0.1
+MAX_STEP_DB = 10.0
+MAX_SWEEP_POINTS = 41
+MIN_BIT_COUNT = 1_000
+MAX_BIT_COUNT = 1_000_000
+MIN_RELIABLE_ERRORS = 100
+
+
+class SimulationRequest(BaseModel):
+    """Validated parameters for an uncoded AWGN link sweep."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    modulation: Modulation = Field(
+        default="qpsk",
+        description="Modulation scheme (uncoded Gray-mapped QAM).",
+    )
+    ebno_db_start: float = Field(
+        default=0.0,
+        ge=MIN_EBNO_DB,
+        le=MAX_EBNO_DB,
+        description="Starting Eb/N0 value in dB.",
+    )
+    ebno_db_stop: float = Field(
+        default=8.0,
+        ge=MIN_EBNO_DB,
+        le=MAX_EBNO_DB,
+        description="Ending Eb/N0 value in dB (inclusive when aligned with step).",
+    )
+    ebno_db_step: float = Field(
+        default=1.0,
+        ge=MIN_STEP_DB,
+        le=MAX_STEP_DB,
+        description="Step size between Eb/N0 points in dB.",
+    )
+    bit_count: int = Field(
+        default=100_000,
+        ge=MIN_BIT_COUNT,
+        le=MAX_BIT_COUNT,
+        description="Number of transmitted bits per Eb/N0 point.",
+    )
+    seed: int = Field(
+        default=42,
+        ge=0,
+        le=2**32 - 1,
+        description="Random seed for reproducible simulation results.",
+    )
+    label: str | None = Field(
+        default=None,
+        max_length=120,
+        description="Optional human-readable label for the saved run.",
+    )
+
+    @model_validator(mode="after")
+    def validate_sweep(self) -> SimulationRequest:
+        if self.ebno_db_stop < self.ebno_db_start:
+            raise ValueError("ebno_db_stop must be greater than or equal to ebno_db_start.")
+
+        points = self.ebno_points()
+        if len(points) > MAX_SWEEP_POINTS:
+            raise ValueError(
+                f"Sweep produces {len(points)} Eb/N0 points; maximum allowed is {MAX_SWEEP_POINTS}."
+            )
+
+        k = bits_per_symbol(self.modulation)
+        if self.bit_count % k != 0:
+            raise ValueError(
+                f"bit_count ({self.bit_count}) must be a multiple of {k} for {self.modulation}."
+            )
+        return self
+
+    def ebno_points(self) -> list[float]:
+        """Generate ordered Eb/N0 values in dB, rounded to avoid float drift."""
+        span = self.ebno_db_stop - self.ebno_db_start
+        steps = int(round(span / self.ebno_db_step)) if span > 0 else 0
+        # Ensure we don't overshoot stop due to rounding.
+        values: list[float] = []
+        for idx in range(steps + 1):
+            val = round(self.ebno_db_start + idx * self.ebno_db_step, 6)
+            if val <= self.ebno_db_stop + 1e-9:
+                values.append(val)
+        return values or [round(self.ebno_db_start, 6)]
+
+
+class SweepPoint(BaseModel):
+    """Simulation and theoretical results at a single Eb/N0 value."""
+
+    ebno_db: float
+    bit_count: int
+    error_count: int
+    observed_ber: float
+    theoretical_ber: float
+    theoretical_sigma: float
+    low_error_warning: str | None = None
+
+
+class SimulationRun(BaseModel):
+    """Complete record of a reproducible simulation run."""
+
+    id: str
+    created_at: datetime
+    label: str | None = None
+    coding: Literal["uncoded"] = "uncoded"
+    channel: Literal["awgn"] = "awgn"
+    device: str = "cpu"
+    request: SimulationRequest
+    points: list[SweepPoint]
+    package_versions: dict[str, str]
+    runtime_seconds: float
+    warnings: list[str] = Field(default_factory=list)
+
+
+class SimulationSummary(BaseModel):
+    """Lightweight metadata returned when listing saved runs."""
+
+    id: str
+    created_at: datetime
+    label: str | None = None
+    modulation: Modulation
+    coding: Literal["uncoded"] = "uncoded"
+    channel: Literal["awgn"] = "awgn"
+    ebno_db_start: float
+    ebno_db_stop: float
+    ebno_db_step: float
+    bit_count: int
+    seed: int
+    runtime_seconds: float
