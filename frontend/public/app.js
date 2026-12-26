@@ -20,8 +20,19 @@ const warningsBoxEl = document.getElementById("warnings-box");
 const metadataCardEl = document.getElementById("metadata-card");
 const metadataGridEl = document.getElementById("metadata-grid");
 const tableBodyEl = document.querySelector("#results-table tbody");
+const zoomInBtn = document.getElementById("zoom-in-btn");
+const zoomOutBtn = document.getElementById("zoom-out-btn");
+const zoomResetBtn = document.getElementById("zoom-reset-btn");
+
+const CHART_W = 760;
+const CHART_H = 390;
+const CHART_PAD = { top: 22, right: 28, bottom: 52, left: 78 };
 
 let activeRunId = null;
+let currentRuns = [];
+let fullView = null;
+let view = null;
+let dragState = null;
 
 function el(tag, attrs = {}, text = null) {
   const node = document.createElementNS(SVG_NS, tag);
@@ -195,6 +206,10 @@ async function handleCompare() {
 
 function renderRuns(runs) {
   if (!runs.length) return;
+  currentRuns = runs;
+  fullView = computeFullView(runs);
+  view = { ...fullView };
+
   const isCompare = runs.length > 1;
   chartTitleEl.textContent = isCompare
     ? "QPSK vs. 16-QAM at Equal Eb/N0 (Uncoded AWGN)"
@@ -208,6 +223,51 @@ function renderRuns(runs) {
   renderWarnings(runs);
   renderMetadata(runs);
   renderTable(runs);
+}
+
+function computeFullView(runs) {
+  const allPoints = runs.flatMap((r) => r.points);
+  const xs = allPoints.map((p) => p.ebno_db);
+  const rawXMin = Math.min(...xs);
+  const rawXMax = Math.max(...xs);
+  const xSpan = rawXMax - rawXMin;
+  const xMin = xSpan === 0 ? rawXMin - 0.5 : rawXMin - xSpan * 0.03;
+  const xMax = xSpan === 0 ? rawXMax + 0.5 : rawXMax + xSpan * 0.03;
+
+  const positiveYs = allPoints
+    .flatMap((p) => [p.observed_ber, p.theoretical_ber])
+    .filter((v) => v > 0);
+  const minPos = positiveYs.length ? Math.min(...positiveYs) : 1e-4;
+  const maxPos = positiveYs.length ? Math.max(...positiveYs) : 0.2;
+  const minExp = Math.min(-4, Math.floor(Math.log10(minPos)));
+  const maxExp = Math.max(-0.5, Math.ceil(Math.log10(maxPos)));
+  return { xMin, xMax, minExp, maxExp };
+}
+
+function zoomAt(factor, normX = 0.5, normY = 0.5) {
+  if (!view || !fullView) return;
+  const xSpan = view.xMax - view.xMin;
+  const ySpan = view.maxExp - view.minExp;
+
+  const nextXSpan = Math.max(0.2, Math.min((fullView.xMax - fullView.xMin) * 2, xSpan * factor));
+  const nextYSpan = Math.max(0.5, Math.min((fullView.maxExp - fullView.minExp) * 1.5, ySpan * factor));
+
+  const anchorX = view.xMin + normX * xSpan;
+  const anchorY = view.maxExp - normY * ySpan;
+
+  view = {
+    xMin: anchorX - normX * nextXSpan,
+    xMax: anchorX + (1 - normX) * nextXSpan,
+    maxExp: anchorY + normY * nextYSpan,
+    minExp: anchorY - (1 - normY) * nextYSpan,
+  };
+  renderChart(currentRuns);
+}
+
+function resetZoom() {
+  if (!fullView || !currentRuns.length) return;
+  view = { ...fullView };
+  renderChart(currentRuns);
 }
 
 function renderLegend(runs) {
@@ -292,35 +352,40 @@ function renderTable(runs) {
 function renderChart(runs) {
   chartEl.innerHTML = "";
   tooltipEl.hidden = true;
+  if (!runs.length || !view) return;
 
-  const W = 760;
-  const H = 390;
-  const pad = { top: 22, right: 28, bottom: 52, left: 74 };
+  const W = CHART_W;
+  const H = CHART_H;
+  const pad = CHART_PAD;
   const innerW = W - pad.left - pad.right;
   const innerH = H - pad.top - pad.bottom;
 
-  const allPoints = runs.flatMap((r) => r.points);
-  const xs = allPoints.map((p) => p.ebno_db);
-  const xMin = Math.min(...xs);
-  const xMax = Math.max(...xs) === xMin ? xMin + 1 : Math.max(...xs);
+  const { xMin, xMax, minExp, maxExp } = view;
+  const xSpan = Math.max(1e-6, xMax - xMin);
+  const ySpan = Math.max(1e-6, maxExp - minExp);
 
-  const positiveYs = allPoints
-    .flatMap((p) => [p.observed_ber, p.theoretical_ber])
-    .filter((v) => v > 0);
-  const minExp = Math.min(-4, Math.floor(Math.log10(Math.min(...positiveYs, 1e-4))));
-  const maxExp = Math.max(-0.5, Math.ceil(Math.log10(Math.max(...positiveYs, 0.2))));
-
-  const xScale = (x) => pad.left + ((x - xMin) / (xMax - xMin)) * innerW;
+  const xScale = (x) => pad.left + ((x - xMin) / xSpan) * innerW;
   const yScale = (y) => {
-    const clamped = Math.max(y, 10 ** minExp);
-    const t = (Math.log10(clamped) - minExp) / (maxExp - minExp);
+    const exp = y > 0 ? Math.log10(y) : minExp;
+    const t = (exp - minExp) / ySpan;
     return pad.top + innerH - t * innerH;
   };
 
-  // Horizontal log grid lines
-  for (let exp = Math.ceil(minExp); exp <= Math.floor(maxExp); exp++) {
-    const yVal = 10 ** exp;
-    const py = yScale(yVal);
+  // Clip curves/markers cleanly to the plot area when zoomed
+  const defs = el("defs");
+  const clip = el("clipPath", { id: "plot-clip" });
+  clip.appendChild(el("rect", { x: pad.left, y: pad.top, width: innerW, height: innerH }));
+  defs.appendChild(clip);
+  chartEl.appendChild(defs);
+
+  // Adaptive Y-axis log ticks (never more than ~8 readable labels)
+  const yStart = Math.ceil(minExp);
+  const yEnd = Math.floor(maxExp);
+  const yCount = Math.max(1, yEnd - yStart);
+  const yTickStep = Math.max(1, Math.ceil(yCount / 8));
+  for (let exp = yEnd; exp >= yStart; exp -= yTickStep) {
+    const py = pad.top + innerH - ((exp - minExp) / ySpan) * innerH;
+    if (py < pad.top - 1 || py > H - pad.bottom + 1) continue;
     chartEl.appendChild(
       el("line", {
         x1: pad.left,
@@ -347,12 +412,14 @@ function renderChart(runs) {
     );
   }
 
-  // Vertical Eb/N0 ticks
-  const uniqueXs = [...new Set(xs)].sort((a, b) => a - b);
-  const tickStep = Math.max(1, Math.ceil(uniqueXs.length / 10));
-  for (let i = 0; i < uniqueXs.length; i += tickStep) {
-    const xVal = uniqueXs[i];
-    const px = xScale(xVal);
+  // Adaptive X-axis ticks (~8 readable ticks regardless of zoom level)
+  const rawXStep = xSpan / 8;
+  const xStepChoices = [0.1, 0.2, 0.5, 1, 2, 2.5, 5, 10];
+  const xTickStep = xStepChoices.find((s) => s >= rawXStep) || Math.ceil(rawXStep);
+  const firstTick = Math.ceil(xMin / xTickStep) * xTickStep;
+  for (let xVal = firstTick; xVal <= xMax + 1e-9; xVal += xTickStep) {
+    const rounded = Math.round(xVal * 100) / 100;
+    const px = xScale(rounded);
     chartEl.appendChild(
       el("line", {
         x1: px,
@@ -374,7 +441,7 @@ function renderChart(runs) {
           "text-anchor": "middle",
           "font-family": "ui-monospace, monospace",
         },
-        `${xVal}`
+        `${rounded}`
       )
     );
   }
@@ -430,7 +497,10 @@ function renderChart(runs) {
     )
   );
 
-  // Curves & markers
+  // Clipped data layer
+  const dataLayer = el("g", { "clip-path": "url(#plot-clip)" });
+  chartEl.appendChild(dataLayer);
+
   for (const run of runs) {
     const mod = run.request.modulation;
     const color = COLORS[mod] || "#e5edf7";
@@ -441,14 +511,14 @@ function renderChart(runs) {
       .map((p) => `${xScale(p.ebno_db).toFixed(1)},${yScale(p.theoretical_ber).toFixed(1)}`)
       .join(" ");
     if (theoryPts) {
-      chartEl.appendChild(
+      dataLayer.appendChild(
         el("polyline", {
           points: theoryPts,
           fill: "none",
           stroke: color,
           "stroke-width": 1.8,
           "stroke-dasharray": "6,4",
-          opacity: 0.85,
+          opacity: 0.9,
         })
       );
     }
@@ -459,7 +529,7 @@ function renderChart(runs) {
       .map((p) => `${xScale(p.ebno_db).toFixed(1)},${yScale(p.observed_ber).toFixed(1)}`)
       .join(" ");
     if (obsPts) {
-      chartEl.appendChild(
+      dataLayer.appendChild(
         el("polyline", {
           points: obsPts,
           fill: "none",
@@ -472,9 +542,9 @@ function renderChart(runs) {
     // Data point dots
     for (const pt of run.points) {
       const cx = xScale(pt.ebno_db);
-      const cy = pt.observed_ber > 0 ? yScale(pt.observed_ber) : H - pad.bottom - 2;
+      const cy = pt.observed_ber > 0 ? yScale(pt.observed_ber) : H - pad.bottom - 4;
       if (pt.low_error_warning) {
-        chartEl.appendChild(
+        dataLayer.appendChild(
           el("circle", {
             cx,
             cy,
@@ -511,10 +581,78 @@ function renderChart(runs) {
       dot.addEventListener("mouseleave", () => {
         tooltipEl.hidden = true;
       });
-      chartEl.appendChild(dot);
+      dataLayer.appendChild(dot);
     }
   }
 }
+
+function getSvgPointerNorm(evt) {
+  const rect = chartEl.getBoundingClientRect();
+  const svgX = ((evt.clientX - rect.left) / rect.width) * CHART_W;
+  const svgY = ((evt.clientY - rect.top) / rect.height) * CHART_H;
+  const innerW = CHART_W - CHART_PAD.left - CHART_PAD.right;
+  const innerH = CHART_H - CHART_PAD.top - CHART_PAD.bottom;
+  return {
+    svgX,
+    svgY,
+    normX: Math.min(1, Math.max(0, (svgX - CHART_PAD.left) / innerW)),
+    normY: Math.min(1, Math.max(0, (svgY - CHART_PAD.top) / innerH)),
+  };
+}
+
+chartEl.addEventListener(
+  "wheel",
+  (evt) => {
+    if (!view || !currentRuns.length) return;
+    evt.preventDefault();
+    const { normX, normY } = getSvgPointerNorm(evt);
+    const factor = evt.deltaY < 0 ? 0.78 : 1.28;
+    zoomAt(factor, normX, normY);
+  },
+  { passive: false }
+);
+
+chartEl.addEventListener("pointerdown", (evt) => {
+  if (!view || !currentRuns.length || evt.button !== 0) return;
+  dragState = {
+    startX: evt.clientX,
+    startY: evt.clientY,
+    startView: { ...view },
+  };
+  chartEl.classList.add("dragging");
+  chartEl.setPointerCapture(evt.pointerId);
+});
+
+chartEl.addEventListener("pointermove", (evt) => {
+  if (!dragState || !view) return;
+  const rect = chartEl.getBoundingClientRect();
+  const innerW = (CHART_W - CHART_PAD.left - CHART_PAD.right) * (rect.width / CHART_W);
+  const innerH = (CHART_H - CHART_PAD.top - CHART_PAD.bottom) * (rect.height / CHART_H);
+  const dx = evt.clientX - dragState.startX;
+  const dy = evt.clientY - dragState.startY;
+  const xShift = -(dx / Math.max(1, innerW)) * (dragState.startView.xMax - dragState.startView.xMin);
+  const yShift = (dy / Math.max(1, innerH)) * (dragState.startView.maxExp - dragState.startView.minExp);
+  view = {
+    xMin: dragState.startView.xMin + xShift,
+    xMax: dragState.startView.xMax + xShift,
+    minExp: dragState.startView.minExp + yShift,
+    maxExp: dragState.startView.maxExp + yShift,
+  };
+  renderChart(currentRuns);
+});
+
+function endDrag() {
+  dragState = null;
+  chartEl.classList.remove("dragging");
+}
+
+chartEl.addEventListener("pointerup", endDrag);
+chartEl.addEventListener("pointercancel", endDrag);
+chartEl.addEventListener("dblclick", resetZoom);
+
+zoomInBtn.addEventListener("click", () => zoomAt(0.7));
+zoomOutBtn.addEventListener("click", () => zoomAt(1.4));
+zoomResetBtn.addEventListener("click", resetZoom);
 
 formEl.addEventListener("submit", handleRunSubmit);
 compareBtn.addEventListener("click", handleCompare);
