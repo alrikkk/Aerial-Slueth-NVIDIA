@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Sionna Link Lab</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div>
+        <h1>Sionna Link Lab</h1>
+        <p class="subtitle">Reproducible uncoded AWGN PHY sweeps (CPU)</p>
+      </div>
+      <div id="api-status" class="status-pill status-checking">
+        <span class="dot"></span>
+        <span>Checking API…</span>
+      </div>
+    </header>
+
+    <main class="layout">
+      <aside class="sidebar">
+        <section class="card">
+          <h2>Experiment Parameters</h2>
+          <form id="sim-form">
+            <label>
+              Modulation
+              <select name="modulation" id="modulation">
+                <option value="qpsk">QPSK (2 bits/sym)</option>
+                <option value="16qam">16-QAM (4 bits/sym)</option>
+              </select>
+            </label>
+
+            <div class="grid-3">
+              <label>
+                Start (dB)
+                <input name="ebno_db_start" id="ebno-start" type="number" step="0.5" min="-10" max="30" value="0" required />
+              </label>
+              <label>
+                Stop (dB)
+                <input name="ebno_db_stop" id="ebno-stop" type="number" step="0.5" min="-10" max="30" value="8" required />
+              </label>
+              <label>
+                Step (dB)
+                <input name="ebno_db_step" id="ebno-step" type="number" step="0.5" min="0.1" max="10" value="1" required />
+              </label>
+            </div>
+
+            <div class="grid-2">
+              <label>
+                Bits / point
+                <input name="bit_count" id="bit-count" type="number" step="1000" min="1000" max="1000000" value="100000" required />
+              </label>
+              <label>
+                Seed
+                <input name="seed" id="seed" type="number" step="1" min="0" max="4294967295" value="42" required />
+              </label>
+            </div>
+
+            <label>
+              Label (optional)
+              <input name="label" id="label" type="text" maxlength="120" placeholder="e.g. baseline 0-8 dB" />
+            </label>
+
+            <div class="actions">
+              <button type="submit" id="run-btn" class="btn-primary">Run Simulation</button>
+              <button type="button" id="compare-btn" class="btn-secondary">Compare QPSK vs 16-QAM</button>
+            </div>
+          </form>
+          <p id="form-error" class="error-text" hidden></p>
+        </section>
+
+        <section class="card">
+          <div class="card-header">
+            <h2>Saved Runs</h2>
+            <button type="button" id="refresh-runs-btn" class="btn-ghost">Refresh</button>
+          </div>
+          <div id="runs-list" class="runs-list">
+            <p class="muted">No saved runs yet.</p>
+          </div>
+        </section>
+      </aside>
+
+      <section class="content">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 id="chart-title">Bit-Error Rate (BER) vs. Eb/N0</h2>
+              <p id="chart-meta" class="muted">Run a simulation or pick a saved run to plot Monte Carlo vs. theoretical BER.</p>
+            </div>
+            <div id="chart-legend" class="legend"></div>
+          </div>
+
+          <div class="chart-wrap">
+            <svg id="ber-chart" viewBox="0 0 760 390" role="img" aria-label="BER versus Eb/N0 log-scale plot"></svg>
+            <div id="tooltip" class="tooltip" hidden></div>
+          </div>
+
+          <div id="warnings-box" class="warning-box" hidden></div>
+        </div>
+
+        <div class="card" id="metadata-card" hidden>
+          <h2>Run Metadata &amp; Reproducibility</h2>
+          <div id="metadata-grid" class="meta-grid"></div>
+        </div>
+
+        <div class="card">
+          <h2 id="table-title">Results Table</h2>
+          <div class="table-wrap">
+            <table id="results-table">
+              <thead>
+                <tr>
+                  <th>Modulation</th>
+                  <th>Eb/N0 (dB)</th>
+                  <th>Bits</th>
+                  <th>Errors</th>
+                  <th>Observed BER</th>
+                  <th>Theory BER</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td colspan="7" class="muted center">No data loaded.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <footer class="limitations">
+          <strong>Modeling assumptions &amp; limitations:</strong>
+          Uncoded Gray-mapped QPSK/16-QAM over an ideal AWGN channel simulated on CPU with Sionna PHY.
+          This does not model channel coding (LDPC), fading, MIMO, synchronization, or a real cellular network,
+          and is not a claim of 6G performance. Points with fewer than 100 bit errors carry high relative variance.
+        </footer>
+      </section>
+    </main>
+
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>
