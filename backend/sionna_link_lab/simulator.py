@@ -9,6 +9,9 @@ import uuid
 from datetime import datetime, timezone
 
 from sionna_link_lab.models import (
+    LDPC_CODE_BITS,
+    LDPC_CODE_RATE,
+    LDPC_INFO_BITS,
     MIN_RELIABLE_ERRORS,
     SimulationRequest,
     SimulationRun,
@@ -46,7 +49,7 @@ def _error_warning(error_count: int, ebno_db: float) -> str | None:
 
 
 def run_simulation(request: SimulationRequest) -> SimulationRun:
-    """Execute a seeded uncoded AWGN sweep using Sionna PHY on CPU.
+    """Execute a seeded AWGN sweep (uncoded or 5G LDPC rate 1/2) on CPU.
 
     Sionna is imported lazily so schema validation, theory checks, and storage
     tests stay fast and decoupled from PyTorch startup.
@@ -66,22 +69,55 @@ def run_simulation(request: SimulationRequest) -> SimulationRun:
     source = BinarySource(device=device)
     mapper = Mapper("qam", k, device=device)
     channel = AWGN(device=device)
-    demapper = Demapper("app", "qam", k, hard_out=True, device=device)
 
-    bits = source([1, request.bit_count])
-    symbols = mapper(bits)
+    is_ldpc = request.coding == "ldpc"
+    if is_ldpc:
+        from sionna.phy.fec.ldpc import LDPC5GDecoder, LDPC5GEncoder
+
+        coderate = LDPC_CODE_RATE
+        num_codewords = request.bit_count // LDPC_INFO_BITS
+        encoder = LDPC5GEncoder(
+            k=LDPC_INFO_BITS,
+            n=LDPC_CODE_BITS,
+            num_bits_per_symbol=k,
+            device=device,
+        )
+        decoder = LDPC5GDecoder(
+            encoder,
+            hard_out=True,
+            return_infobits=True,
+            num_iter=20,
+            device=device,
+        )
+        demapper = Demapper("app", "qam", k, hard_out=False, device=device)
+        bits = source([num_codewords, LDPC_INFO_BITS])
+        coded_bits = encoder(bits)
+        symbols = mapper(coded_bits)
+        actual_bit_count = int(bits.numel())
+    else:
+        coderate = 1.0
+        demapper = Demapper("app", "qam", k, hard_out=True, device=device)
+        bits = source([1, request.bit_count])
+        symbols = mapper(bits)
+        actual_bit_count = int(bits.numel())
 
     points: list[SweepPoint] = []
     warnings: list[str] = []
 
     for ebno_db in request.ebno_points():
-        no = ebnodb2no(ebno_db, k, 1.0, device=device)
+        no = ebnodb2no(ebno_db, k, coderate, device=device)
         received = channel(symbols, no)
-        decoded = demapper(received, no)
+        if is_ldpc:
+            llrs = demapper(received, no)
+            decoded = decoder(llrs)
+        else:
+            decoded = demapper(received, no)
+
         errors = int((bits != decoded).sum().item())
-        observed = errors / request.bit_count
+        observed = errors / actual_bit_count
+        # Reference curve is always the uncoded AWGN analytical BER.
         theory = theoretical_ber(request.modulation, ebno_db)
-        sigma = binomial_std(theory, request.bit_count)
+        sigma = binomial_std(theory, actual_bit_count)
         warning = _error_warning(errors, ebno_db)
         if warning:
             warnings.append(warning)
@@ -89,7 +125,7 @@ def run_simulation(request: SimulationRequest) -> SimulationRun:
         points.append(
             SweepPoint(
                 ebno_db=ebno_db,
-                bit_count=request.bit_count,
+                bit_count=actual_bit_count,
                 error_count=errors,
                 observed_ber=observed,
                 theoretical_ber=theory,
@@ -104,7 +140,8 @@ def run_simulation(request: SimulationRequest) -> SimulationRun:
         id=str(uuid.uuid4()),
         created_at=datetime.now(timezone.utc),
         label=request.label,
-        coding="uncoded",
+        coding=request.coding,
+        coderate=coderate,
         channel="awgn",
         device=device,
         request=request,
