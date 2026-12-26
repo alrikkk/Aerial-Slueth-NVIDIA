@@ -1,120 +1,104 @@
-## This file contains the data for the NVIDIA 6G Program, using Sionna - Working on it now
+# Sionna Link Lab
 
-Detailed explaination of what was analysed and what my computer will be able to do for this program made with Agents, made it check and run and check wehther this project can be done on my computer while i was busy.
+A small local web app and CLI for running reproducible wireless-link BER simulations on CPU using [Sionna PHY](https://nvlabs.github.io/sionna/). Pick a modulation (`qpsk` or `16qam`), coding (`uncoded` or 5G `ldpc` rate 1/2), an `Eb/N0` range in dB, a bit count, and a random seed. Each run is saved to SQLite with its parameters and package versions so it can be reopened and reproduced later.
 
-```
+This repo started from a hardware feasibility check for the NVIDIA 6G Developer Program on an Apple M5 Mac. The full platform breakdown, forum notes, and GPU/AODT requirements are kept in [aerial-verdict.md](aerial-verdict.md).
 
-Your first NVIDIA 6G project: a wireless link lab
-Verdict, 9 December 2026: Build a Sionna Link Lab, a small local web app that runs reproducible wireless-link experiments and plots how bit-error rate changes as signal quality changes. The core Sionna PHY simulation ran on your M5 Mac's CPU. NVIDIA's CUDA-accelerated Aerial RAN stack and the Aerial Omniverse Digital Twin compute service are not local Mac projects: they need supported NVIDIA GPU/Linux environments. This is a simulation inspired by 5G/6G research, not a working cellular network or a claim of 6G performance.
+## What is in here
 
-The project
-Make a Python API that accepts a modulation, a range of Eb/N0 values (signal energy per bit relative to noise), a bit count, and a random seed. It runs a Sionna PHY link simulation, saves the configuration and results locally, and returns error-rate curves for a simple browser dashboard. Add an uncoded QPSK/AWGN baseline first; then add 16-QAM and, if time permits, a coded case. Plot the theoretical QPSK curve beside the Monte Carlo result, label sample counts, and warn when too few errors are observed to estimate very low error rates reliably. A simple Node.js frontend and a Python service play to your backend experience; SQLite or JSON is enough, with Supabase optional rather than a dependency.
+- `backend/sionna_link_lab/` — FastAPI backend, Sionna PHY CPU simulator, theoretical AWGN BER formulas, Pydantic validation, lazy SQLite store, Matplotlib PNG export, and CLI.
+- `frontend/` — zero-dependency Node.js static server + reverse proxy (`server.js`) and browser dashboard (`public/`) with an interactive log-scale SVG chart (zoom/pan, hover tooltips, low-error warnings, saved runs).
+- `tests/` — `pytest` suite covering theory checks, input bounds, SQLite storage, API endpoints, SHA-256 API key enforcement, plot export, and real Sionna simulations (including LDPC coding gain).
 
-Demo: choose 0–8 dB, run the experiment, show the curve dropping as signal quality improves, compare QPSK and 16-QAM under clearly stated assumptions, then reopen the saved run with its seed and package versions. Include pytest checks for input limits, repeatability, theoretical sanity bounds, and API output. Put a 60-second demo and an honest limitations section in the repository README. This demonstrates Python, API design, testing, data visualization, and domain learning without waiting for expensive hardware or cloud access.
+## Setup
 
-Three-week plan
-Week 1 — prove the physics: learn bits, QPSK, AWGN, Eb/N0 and BER; reproduce the CPU test below; implement a seeded sweep and verify against theory with statistical tolerances. Deliver a CLI and a chart.
-Week 2 — ship the backend: wrap experiments in a Python API; validate and bound input sizes; store parameters, version, seed, bit count and results in SQLite; write pytest coverage. Deliver repeatable local runs and a documented API.
-Week 3 — make it demoable: add a lightweight Node.js/browser interface with parameter controls and curves, compare QPSK and 16-QAM at equal Eb/N0, include clear units and modeling limitations, and record a demo. Only stretch to 5G LDPC coding if the baseline is solid and labels distinguish coded from uncoded runs.
-What runs where
-Tool	Your M5 Mac	GPU / cloud reality
-Sionna PHY	CPU tested below. Python 3.11+ and PyTorch 2.9+; Sionna recommends Ubuntu, so this is a tested example rather than an NVIDIA blanket support promise.	CUDA GPU speeds up heavier work. A free Colab notebook is an optional later route, not required for the project.
-Sionna SYS	CPU may be possible via PyTorch; not tested here.	More complex system-level studies can benefit from a GPU.
-Sionna RT	CPU is documented using Dr.Jit's LLVM backend; macOS setup and actual scenes not tested here.	NVIDIA GPU can accelerate ray tracing. Do not confuse Sionna RT with AODT.
-Aerial CUDA-Accelerated RAN, cuPHY/cuMAC and pyAerial	No usable local CUDA stack; pyAerial is a Python interface to GPU-accelerated components, not a CPU substitute.	NVIDIA's 26-2 manifest qualifies Linux-based MGX ARC Pro, Grace Hopper and DGX Spark configurations for the gNB; complete over-the-air setups also need a suitable NIC, radio and timing infrastructure.
-Aerial Framework / Sionna Research Kit	Not the recommended local starting point; real-time accelerated pieces require NVIDIA CUDA hardware.	Research Kit's documented quickstart is DGX Spark. NVIDIA says some other builds are possible, but channel emulation and some tutorials need CUDA.
-Aerial Omniverse Digital Twin (AODT)	The open client is not the simulation service. The service is not runnable on this Mac alone.	NVIDIA's 1.4 tutorial requires an NVIDIA RTX GPU and AODT container access. Your welcome email says to set up NGC and select the appropriate organization. Access and hardware are separate hurdles.
-No-cost cloud: Google Colab offers free CPU and sometimes GPU notebooks, but GPU type, availability, quotas and session lifetime are not guaranteed. It is suitable for optional interactive Sionna experiments, not a guaranteed Aerial real-time testbed or a public web server; don't assume an AODT worker or supported Aerial NIC is included. The forum contains members asking about free Aerial GPUs, not an official confirmed entitlement. No cloud compute or paid credits were activated. If you later pursue AODT, check your existing NGC status and accept the NVIDIA invitation yourself only if still needed; this project needs neither NGC nor sign-in.
+Python 3.12 and Node.js 20+ were used during development.
 
-Sources: Aerial repository and README, Aerial 26-2 software manifest, cuPHY limitations, Sionna installation, AODT service tutorial, Google Colab FAQ, NVIDIA welcome email.
-
-The actual CPU test
-On this Mac: Apple M5, macOS arm64, Python 3.12.16, sionna-no-rt==2.2.1, PyTorch 2.15.0. A fresh virtual environment installed the no-ray-tracing package in 23.18 seconds wall time; the test process took 1.43 seconds wall time, including Python startup and imports (1.16 seconds measured inside the script). Network speed and caches affect install time. No GPU, cloud, account or payment was used.
-
-The test transmitted 100,000 uncoded QPSK bits through Sionna's AWGN channel at each of two Eb/N0 values. Seed 42; error counts compared with the theoretical uncoded QPSK BER. Both results passed a five-standard-deviation sanity check and error rate decreased as expected:
-
-Eb/N0	Observed BER	Theory
-0 dB	0.079030 (7,903 errors)	0.078650
-6 dB	0.002240 (224 errors)	0.002388
-This validates a small PHY link, not pyAerial, a 5G end-to-end system, or Sionna RT. It is one stochastic run, not a performance benchmark.
-
-Reproduce it
-From a terminal with Python 3.12 installed:
-
+```bash
 python3.12 -m venv .venv
-source .venv/bin/activate
-pip install 'sionna-no-rt==2.2.1'
-cat > link_smoke.py <<'PY'
-import math
-import torch
-from sionna.phy import config
-from sionna.phy.mapping import BinarySource, Mapper, Demapper
-from sionna.phy.channel import AWGN
-from sionna.phy.utils import ebnodb2no
-
-config.device = 'cpu'
-config.seed = 42
-bits = BinarySource(device='cpu')([1, 100000])
-mapper = Mapper('qam', 2, device='cpu')
-channel = AWGN(device='cpu')
-demapper = Demapper('app', 'qam', 2, hard_out=True, device='cpu')
-bers = []
-for ebno_db in [0., 6.]:
-    no = ebnodb2no(ebno_db, 2, 1., device='cpu')
-    received = channel(mapper(bits), no)
-    decoded = demapper(received, no)
-    errors = int((bits != decoded).sum().item())
-    ber = errors / bits.numel()
-    theory = 0.5 * math.erfc(math.sqrt(10**(ebno_db/10)))
-    sigma = math.sqrt(theory * (1-theory) / bits.numel())
-    print(f'{ebno_db:g} dB: {errors} errors, BER {ber:.6f}, theory {theory:.6f}')
-    assert abs(ber-theory) < 5*sigma
-    bers.append(ber)
-assert bers[1] < bers[0]
-print('PASS')
-PY
-python link_smoke.py
-Pip may resolve a newer compatible PyTorch version later; the exact test used 2.15.0, so pin torch==2.15.0 as well for a closer reproduction. The old 2022 Sionna examples use TensorFlow; current Sionna 2.2 PHY uses PyTorch, so don't mix their APIs.
-
-What the community says
-I inspected 20 public forum threads: the first 10 non-pinned threads in the latest-activity listing and the 10 highest-viewed non-pinned threads not already selected, as listed on 9 December 2026. For long topics the public topic response returned the first 20 posts, not necessarily every later reply. This is a snapshot, not a systematic survey of all users.
-
-A new member is starting with Python propagation fundamentals before Sionna. Another independently reports a Sionna-backed channel-estimator benchmark on an RTX 3050; that is Sionna, not proof that full ACAR or AODT runs on that GPU.
-On DGX Spark, a researcher reported a working Sionna LDPC tutorial and a 1,000-run ablation, but also documented version-specific TensorFlow/Mitsuba and early ACAR setup limitations. Those notes date from 2025 and are not a current support matrix.
-Access problems recur: AODT users hit unauthorized or PAYMENT_REQUIRED responses; one reported access after rejoining the right NGC organization. These errors can reflect entitlement configuration and are not proof that payment is required. Driver-install issues also appeared.
-Full RAN users encounter mismatched radio frequencies, L1/L2 timing, NIC firmware, DMA mapping and test-vector/configuration issues. A DGX Spark eCPRI parser fix required newer firmware; verify versions against current release notes rather than copying an old forum recipe.
-In a live cloud-resource request, members ask for no-cost hosted Aerial compute; a community reply says membership grants software access rather than compute, but I found no definitive NVIDIA confirmation of a free hosted lab. The local CPU plan avoids relying on one.
-Learning route
-Start with the Sionna PHY beginner tutorials, especially “Hello, world!” and “Getting Started”; they target the current library. NVIDIA's Sionna overview explains the path from simulation toward real-world research.
-Watch the 6G Developer Day playlist for the broader AI-RAN and digital-twin picture. Availability or a viewing login may vary; no sign-in was attempted.
-The NVIDIA DLI self-paced catalog lists An Even Easier Introduction to CUDA as free and Fundamentals of Accelerated Computing with CUDA Python at $90. These are general CUDA courses, not prerequisites for the CPU project. I could not verify a currently available, free Aerial-specific DLI course or its lab access without signing in; do not assume a member benefit covers one.
-For a later AODT project, start with the NVIDIA AODT channel-model tutorial and the Aerial documentation hub. Verify access and compatible compute first.
-Forum sample
-Recent activity
-
-New member exploring Sionna
-Request for GPU cloud resources
-Testbed 1.2 documentation
-Neural channel-estimator benchmark
-Beamforming in AODT
-DGX Spark eCPRI firmware
-6G Developer Coffee Chat
-ARC Pro multi-cell configuration
-DGX Spark throughput question
-IGX Thor support question
-Most viewed, excluding overlaps
-
-Foxconn radio integration
-AI-RAN on DGX Spark
-Aerial hardware prerequisites
-Decoding FAPI captures
-AODT unauthorized installation
-SDK container access
-NIC DMA memory mapping
-Aerial L1 segmentation fault
-Future GPU support
-Developer spotlight and early projects
-
+.venv/bin/pip install -e ".[dev]"
 ```
 
-##
+The frontend has no npm dependencies to install.
+
+## Running it
+
+Backend (FastAPI on `127.0.0.1:8000`):
+
+```bash
+.venv/bin/uvicorn sionna_link_lab.api:app --reload
+```
+
+Frontend (Node.js proxy and dashboard on `127.0.0.1:3000`):
+
+```bash
+cd frontend && npm start
+```
+
+Open `http://127.0.0.1:3000`. Interactive OpenAPI docs are available at `http://127.0.0.1:8000/docs`.
+
+### Optional environment config
+
+Copy `.env.example` to `.env` (gitignored) to override defaults without touching code:
+
+- `LINK_LAB_DB_PATH` — SQLite file path (default: `data/link_lab.db`)
+- `LINK_LAB_CORS_ORIGINS` — comma-separated allowed origins
+- `LINK_LAB_API_KEY_HASH` — optional one-way SHA-256 hex digest required on `/api/*` via `X-API-Key` (leave blank for open local dev; `/health` stays open)
+- `HOST`, `PORT`, `API_ORIGIN`, `LINK_LAB_API_KEY` — Node.js proxy settings; `LINK_LAB_API_KEY` is injected server-side only and never sent to the browser
+
+Generate a SHA-256 hash for `LINK_LAB_API_KEY_HASH`:
+
+```bash
+python3 -c "import hashlib; print(hashlib.sha256(b'your-key-here').hexdigest())"
+```
+
+## CLI
+
+Run sweeps without the browser, and optionally export a PNG plot:
+
+```bash
+.venv/bin/sionna-link-lab --modulation qpsk --start 0 --stop 6 --step 2 --bits 100000 --seed 42 --plot qpsk.png
+.venv/bin/sionna-link-lab --modulation qpsk --coding ldpc --start 0 --stop 4 --step 1 --bits 50000 --seed 42 --plot qpsk_ldpc.png
+```
+
+Use `--no-save` to skip writing to SQLite, or `--json` for raw JSON output.
+
+## Tests
+
+```bash
+.venv/bin/pytest -v
+```
+
+## API endpoints
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| `GET` | `/health` | Returns status and package version |
+| `POST` | `/api/simulations` | Validates params, runs sweep on CPU, saves and returns full run |
+| `GET` | `/api/simulations?limit=50` | Lists saved run summaries (newest first) |
+| `GET` | `/api/simulations/{run_id}` | Returns full saved run including points, seed, and package versions |
+
+Input bounds in `models.py`:
+
+- `modulation`: `qpsk` or `16qam`
+- `coding`: `uncoded` or `ldpc` (5G LDPC, `k=500`, `n=1000`, rate `1/2`)
+- `ebno_db_start` / `ebno_db_stop`: `-10` to `30` dB (max 41 sweep points, step `0.1` to `10`)
+- `bit_count`: `1,000` to `1,000,000` (multiple of bits/symbol for `uncoded`, multiple of `500` for `ldpc`)
+- `seed`: `0` to `2^32 - 1`
+
+## 60-second demo
+
+1. Start the backend and frontend, then open `http://127.0.0.1:3000`.
+2. Leave defaults (`0` to `8` dB, step `1`, `100,000` bits, seed `42`) and click **Run Simulation** for uncoded QPSK. The simulated curve should track the dashed theoretical line downward as `Eb/N0` increases.
+3. Click **Compare QPSK vs 16-QAM** to overlay both modulations at equal `Eb/N0` (16-QAM carries twice the bits per symbol and needs higher `Eb/N0` for the same BER).
+4. Scroll to zoom into the curve or drag to pan; double-click or click **Reset** to zoom back out.
+5. Click an earlier run in **Saved Runs** to reopen its curve, seed, bit count, and recorded package versions.
+6. Optionally switch **Coding** to `5G LDPC (r=1/2)` to compare a coded run against the uncoded analytical baseline.
+
+## Limitations
+
+- AWGN channel only. No fading, multipath, MIMO, synchronization errors, RF impairments, or real cellular stack (no pyAerial/CUDA/AODT).
+- This is a local PHY simulation for learning and reproducibility, not a claim of 5G or 6G system performance.
+- High `Eb/N0` points produce very few or zero bit errors at 100k bits. Any point with fewer than 100 errors is flagged in the UI, CLI, and PNG plot because its Monte Carlo estimate has high relative variance.
+- For `ldpc` runs, the dashed reference line is still the *uncoded* analytical BER so the coding gain is visually clear; it is not a theoretical LDPC curve.
+- Runs execute synchronously on CPU. Input bounds keep individual sweeps quick and safe on a laptop.
