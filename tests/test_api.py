@@ -6,6 +6,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from sionna_link_lab.api import create_app
+from sionna_link_lab.config import sha256_hex
 from sionna_link_lab.models import SimulationRequest, SimulationRun, SweepPoint
 from sionna_link_lab.theory import binomial_std, theoretical_ber
 
@@ -88,3 +89,27 @@ def test_api_rejects_invalid_inputs(tmp_path: Path) -> None:
         },
     )
     assert resp.status_code == 422
+
+
+def test_api_enforces_sha256_api_key_when_configured(tmp_path: Path) -> None:
+    secret = "super-secret-local-key"
+    app = create_app(
+        db_path=tmp_path / "api.db",
+        runner=_fake_runner,
+        api_key_hash=sha256_hex(secret),
+    )
+    client = TestClient(app)
+
+    # Health check stays accessible
+    assert client.get("/health").status_code == 200
+
+    # Missing or wrong API key rejected
+    assert client.get("/api/simulations").status_code == 401
+    assert (
+        client.get("/api/simulations", headers={"X-API-Key": "wrong-key"}).status_code == 401
+    )
+
+    # Correct API key succeeds
+    ok = client.get("/api/simulations", headers={"X-API-Key": secret})
+    assert ok.status_code == 200
+    assert ok.json() == []
