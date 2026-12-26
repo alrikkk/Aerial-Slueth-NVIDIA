@@ -88,13 +88,21 @@
               <h2 id="chart-title">Bit-Error Rate (BER) vs. Eb/N0</h2>
               <p id="chart-meta" class="muted">Run a simulation or pick a saved run to plot Monte Carlo vs. theoretical BER.</p>
             </div>
-            <div id="chart-legend" class="legend"></div>
+            <div class="chart-controls">
+              <div id="chart-legend" class="legend"></div>
+              <div class="zoom-bar" aria-label="Chart zoom controls">
+                <button type="button" id="zoom-in-btn" class="btn-zoom" title="Zoom in (or scroll wheel)">+</button>
+                <button type="button" id="zoom-out-btn" class="btn-zoom" title="Zoom out">−</button>
+                <button type="button" id="zoom-reset-btn" class="btn-zoom" title="Reset view (or double-click chart)">Reset</button>
+              </div>
+            </div>
           </div>
 
           <div class="chart-wrap">
             <svg id="ber-chart" viewBox="0 0 760 390" role="img" aria-label="BER versus Eb/N0 log-scale plot"></svg>
             <div id="tooltip" class="tooltip" hidden></div>
           </div>
+          <p class="zoom-hint muted">Tip: scroll to zoom around cursor, drag to pan, or double-click chart to reset.</p>
 
           <div id="warnings-box" class="warning-box" hidden></div>
         </div>
