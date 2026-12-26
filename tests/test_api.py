@@ -1,0 +1,90 @@
+"""Tests for FastAPI endpoints and validation."""
+
+from datetime import datetime, timezone
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from sionna_link_lab.api import create_app
+from sionna_link_lab.models import SimulationRequest, SimulationRun, SweepPoint
+from sionna_link_lab.theory import binomial_std, theoretical_ber
+
+
+def _fake_runner(request: SimulationRequest) -> SimulationRun:
+    points = []
+    for ebno_db in request.ebno_points():
+        theory = theoretical_ber(request.modulation, ebno_db)
+        errors = int(round(theory * request.bit_count))
+        points.append(
+            SweepPoint(
+                ebno_db=ebno_db,
+                bit_count=request.bit_count,
+                error_count=errors,
+                observed_ber=errors / request.bit_count,
+                theoretical_ber=theory,
+                theoretical_sigma=binomial_std(theory, request.bit_count),
+            )
+        )
+    return SimulationRun(
+        id="fake-run-123",
+        created_at=datetime.now(timezone.utc),
+        label=request.label,
+        request=request,
+        points=points,
+        package_versions={"python": "3.12.16"},
+        runtime_seconds=0.01,
+    )
+
+
+def test_api_health_and_round_trip(tmp_path: Path) -> None:
+    app = create_app(db_path=tmp_path / "api.db", runner=_fake_runner)
+    client = TestClient(app)
+
+    health = client.get("/health")
+    assert health.status_code == 200
+    assert health.json()["status"] == "ok"
+
+    create = client.post(
+        "/api/simulations",
+        json={
+            "modulation": "qpsk",
+            "ebno_db_start": 0.0,
+            "ebno_db_stop": 6.0,
+            "ebno_db_step": 2.0,
+            "bit_count": 100_000,
+            "seed": 42,
+            "label": "demo",
+        },
+    )
+    assert create.status_code == 201
+    created = create.json()
+    assert created["id"] == "fake-run-123"
+    assert len(created["points"]) == 4
+
+    listing = client.get("/api/simulations")
+    assert listing.status_code == 200
+    assert len(listing.json()) == 1
+    assert listing.json()[0]["label"] == "demo"
+
+    fetched = client.get("/api/simulations/fake-run-123")
+    assert fetched.status_code == 200
+    assert fetched.json()["request"]["seed"] == 42
+
+    missing = client.get("/api/simulations/missing-id")
+    assert missing.status_code == 404
+
+
+def test_api_rejects_invalid_inputs(tmp_path: Path) -> None:
+    app = create_app(db_path=tmp_path / "api.db", runner=_fake_runner)
+    client = TestClient(app)
+
+    resp = client.post(
+        "/api/simulations",
+        json={
+            "modulation": "16qam",
+            "ebno_db_start": 8.0,
+            "ebno_db_stop": 0.0,
+            "bit_count": 1002,
+        },
+    )
+    assert resp.status_code == 422
