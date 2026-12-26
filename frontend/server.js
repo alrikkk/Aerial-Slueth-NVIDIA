@@ -5,8 +5,17 @@ import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(__dirname, "public");
+const HOST = process.env.HOST || "127.0.0.1";
 const PORT = Number(process.env.PORT || 3000);
 const API_ORIGIN = process.env.API_ORIGIN || "http://127.0.0.1:8000";
+// Kept strictly on the Node.js server side — never sent to browser JS/HTML.
+const API_KEY = process.env.LINK_LAB_API_KEY || "";
+
+const STRIP_RESPONSE_HEADERS = new Set([
+  "server",
+  "x-powered-by",
+  "x-api-key",
+]);
 
 const MIME_TYPES = {
   ".html": "text/html; charset=utf-8",
@@ -16,28 +25,46 @@ const MIME_TYPES = {
   ".svg": "image/svg+xml",
 };
 
+function sanitizeHeaders(headers) {
+  const clean = {};
+  for (const [key, value] of Object.entries(headers)) {
+    if (!STRIP_RESPONSE_HEADERS.has(key.toLowerCase())) {
+      clean[key] = value;
+    }
+  }
+  return clean;
+}
+
 function proxyToApi(req, res) {
   const targetUrl = new URL(req.url || "/", API_ORIGIN);
+  const outboundHeaders = {
+    ...req.headers,
+    host: targetUrl.host,
+  };
+  // Never forward browser-supplied x-api-key; attach server-side key only.
+  delete outboundHeaders["x-api-key"];
+  if (API_KEY) {
+    outboundHeaders["x-api-key"] = API_KEY;
+  }
+
   const proxyReq = http.request(
     targetUrl,
     {
       method: req.method,
-      headers: {
-        ...req.headers,
-        host: targetUrl.host,
-      },
+      headers: outboundHeaders,
     },
     (proxyRes) => {
-      res.writeHead(proxyRes.statusCode || 502, proxyRes.headers);
+      res.writeHead(proxyRes.statusCode || 502, sanitizeHeaders(proxyRes.headers));
       proxyRes.pipe(res, { end: true });
     }
   );
 
-  proxyReq.on("error", (err) => {
+  proxyReq.on("error", () => {
+    // Do not leak internal backend origin or network details to the browser.
     res.writeHead(502, { "Content-Type": "application/json; charset=utf-8" });
     res.end(
       JSON.stringify({
-        detail: `Cannot reach FastAPI backend at ${API_ORIGIN} (${err.code || err.message}).`,
+        detail: "Simulation backend is currently unreachable.",
       })
     );
   });
@@ -80,7 +107,7 @@ const server = http.createServer((req, res) => {
   serveStatic(req, res);
 });
 
-server.listen(PORT, "127.0.0.1", () => {
-  console.log(`Sionna Link Lab dashboard: http://127.0.0.1:${PORT}`);
-  console.log(`Proxying /api/* and /health -> ${API_ORIGIN}`);
+server.listen(PORT, HOST, () => {
+  console.log(`Sionna Link Lab dashboard: http://${HOST}:${PORT}`);
+  console.log(`API key proxy injection: ${API_KEY ? "enabled" : "disabled (local dev)"}`);
 });
