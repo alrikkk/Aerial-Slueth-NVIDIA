@@ -41,3 +41,10 @@ def test_rejects_out_of_range_bit_count_and_seed() -> None:
         SimulationRequest(seed=-1)
     with pytest.raises(ValidationError):
         SimulationRequest(modulation="qpsk", extra_field="nope")  # type: ignore[call-arg]
+
+
+def test_ldpc_requires_multiple_of_info_bits() -> None:
+    ok = SimulationRequest(coding="ldpc", bit_count=10_000)
+    assert ok.coding == "ldpc"
+    with pytest.raises(ValidationError, match="multiple of 500"):
+        SimulationRequest(coding="ldpc", bit_count=10_200)
