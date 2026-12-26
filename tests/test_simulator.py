@@ -52,3 +52,28 @@ def test_16qam_matches_theory() -> None:
     run = run_simulation(req)
     for pt in run.points:
         assert abs(pt.observed_ber - pt.theoretical_ber) < 5 * pt.theoretical_sigma
+
+
+def test_ldpc_qpsk_shows_coding_gain_over_uncoded() -> None:
+    req_uncoded = SimulationRequest(
+        modulation="qpsk",
+        coding="uncoded",
+        ebno_db_start=3.0,
+        ebno_db_stop=3.0,
+        bit_count=10_000,
+        seed=42,
+    )
+    req_ldpc = SimulationRequest(
+        modulation="qpsk",
+        coding="ldpc",
+        ebno_db_start=3.0,
+        ebno_db_stop=3.0,
+        bit_count=10_000,
+        seed=42,
+    )
+    uncoded = run_simulation(req_uncoded)
+    ldpc = run_simulation(req_ldpc)
+
+    assert ldpc.coding == "ldpc"
+    assert ldpc.coderate == 0.5
+    assert ldpc.points[0].observed_ber < uncoded.points[0].observed_ber
