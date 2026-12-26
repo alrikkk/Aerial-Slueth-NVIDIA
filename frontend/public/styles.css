@@ -295,6 +295,38 @@ button:disabled {
   height: 0;
 }
 
+.chart-controls {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.zoom-bar {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.btn-zoom {
+  padding: 3px 9px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  background: var(--surface-alt);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+}
+
+.btn-zoom:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.zoom-hint {
+  margin-top: 6px;
+  font-size: 0.74rem;
+}
+
 .chart-wrap {
   position: relative;
   width: 100%;
@@ -302,12 +334,18 @@ button:disabled {
   border: 1px solid var(--border);
   border-radius: 8px;
   padding: 8px;
+  user-select: none;
 }
 
 #ber-chart {
   display: block;
   width: 100%;
   height: auto;
+  cursor: grab;
+}
+
+#ber-chart.dragging {
+  cursor: grabbing;
 }
 
 .tooltip {
