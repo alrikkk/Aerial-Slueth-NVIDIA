@@ -10,6 +10,11 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sionna_link_lab.theory import bits_per_symbol
 
 Modulation = Literal["qpsk", "16qam"]
+Coding = Literal["uncoded", "ldpc"]
+
+LDPC_INFO_BITS = 500
+LDPC_CODE_BITS = 1_000
+LDPC_CODE_RATE = LDPC_INFO_BITS / LDPC_CODE_BITS
 
 MIN_EBNO_DB = -10.0
 MAX_EBNO_DB = 30.0
@@ -22,13 +27,17 @@ MIN_RELIABLE_ERRORS = 100
 
 
 class SimulationRequest(BaseModel):
-    """Validated parameters for an uncoded AWGN link sweep."""
+    """Validated parameters for an AWGN link sweep."""
 
     model_config = ConfigDict(extra="forbid")
 
     modulation: Modulation = Field(
         default="qpsk",
-        description="Modulation scheme (uncoded Gray-mapped QAM).",
+        description="Modulation scheme (Gray-mapped QAM).",
+    )
+    coding: Coding = Field(
+        default="uncoded",
+        description="Channel coding: uncoded (rate 1.0) or 5G LDPC (rate 1/2).",
     )
     ebno_db_start: float = Field(
         default=0.0,
@@ -78,7 +87,13 @@ class SimulationRequest(BaseModel):
             )
 
         k = bits_per_symbol(self.modulation)
-        if self.bit_count % k != 0:
+        if self.coding == "ldpc":
+            if self.bit_count % LDPC_INFO_BITS != 0:
+                raise ValueError(
+                    f"bit_count ({self.bit_count}) must be a multiple of "
+                    f"{LDPC_INFO_BITS} for 5G LDPC coding."
+                )
+        elif self.bit_count % k != 0:
             raise ValueError(
                 f"bit_count ({self.bit_count}) must be a multiple of {k} for {self.modulation}."
             )
@@ -115,7 +130,8 @@ class SimulationRun(BaseModel):
     id: str
     created_at: datetime
     label: str | None = None
-    coding: Literal["uncoded"] = "uncoded"
+    coding: Coding = "uncoded"
+    coderate: float = 1.0
     channel: Literal["awgn"] = "awgn"
     device: str = "cpu"
     request: SimulationRequest
@@ -132,7 +148,7 @@ class SimulationSummary(BaseModel):
     created_at: datetime
     label: str | None = None
     modulation: Modulation
-    coding: Literal["uncoded"] = "uncoded"
+    coding: Coding = "uncoded"
     channel: Literal["awgn"] = "awgn"
     ebno_db_start: float
     ebno_db_stop: float
