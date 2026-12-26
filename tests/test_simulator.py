@@ -77,3 +77,36 @@ def test_ldpc_qpsk_shows_coding_gain_over_uncoded() -> None:
     assert ldpc.coding == "ldpc"
     assert ldpc.coderate == 0.5
     assert ldpc.points[0].observed_ber < uncoded.points[0].observed_ber
+
+
+def test_concurrent_runs_match_sequential_runs() -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    req_qpsk = SimulationRequest(
+        modulation="qpsk",
+        ebno_db_start=0.0,
+        ebno_db_stop=4.0,
+        ebno_db_step=2.0,
+        bit_count=20_000,
+        seed=42,
+    )
+    req_qam16 = SimulationRequest(
+        modulation="16qam",
+        ebno_db_start=0.0,
+        ebno_db_stop=4.0,
+        ebno_db_step=2.0,
+        bit_count=20_000,
+        seed=42,
+    )
+
+    seq_qpsk = [p.error_count for p in run_simulation(req_qpsk).points]
+    seq_qam16 = [p.error_count for p in run_simulation(req_qam16).points]
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        fut_qpsk = pool.submit(run_simulation, req_qpsk)
+        fut_qam16 = pool.submit(run_simulation, req_qam16)
+        conc_qpsk = [p.error_count for p in fut_qpsk.result().points]
+        conc_qam16 = [p.error_count for p in fut_qam16.result().points]
+
+    assert conc_qpsk == seq_qpsk
+    assert conc_qam16 == seq_qam16
