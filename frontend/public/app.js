@@ -1,10 +1,9 @@
 const SVG_NS = "http://www.w3.org/2000/svg";
-const COLORS = {
-  qpsk: "#38bdf8",
-  "16qam": "#f59e0b",
-};
+const THEME_KEY = "sionna-link-lab-theme";
 
 const apiStatusEl = document.getElementById("api-status");
+const themeToggleBtn = document.getElementById("theme-toggle");
+const themeLabelEl = document.getElementById("theme-label");
 const formEl = document.getElementById("sim-form");
 const runBtn = document.getElementById("run-btn");
 const compareBtn = document.getElementById("compare-btn");
@@ -33,6 +32,45 @@ let currentRuns = [];
 let fullView = null;
 let view = null;
 let dragState = null;
+
+function getThemeColors() {
+  const cs = getComputedStyle(document.documentElement);
+  return {
+    qpsk: cs.getPropertyValue("--qpsk").trim() || "#0a84ff",
+    "16qam": cs.getPropertyValue("--qam16").trim() || "#d97706",
+    grid: cs.getPropertyValue("--grid").trim() || "#27272b",
+    axis: cs.getPropertyValue("--axis").trim() || "#52525a",
+    text: cs.getPropertyValue("--text").trim() || "#f2f2f3",
+    muted: cs.getPropertyValue("--muted").trim() || "#9a9aa2",
+    chartBg: cs.getPropertyValue("--chart-bg").trim() || "#141416",
+    warn: cs.getPropertyValue("--warn").trim() || "#d4a72c",
+  };
+}
+
+function applyTheme(theme) {
+  document.documentElement.setAttribute("data-theme", theme);
+  themeLabelEl.textContent = theme === "dark" ? "Light" : "Dark";
+  try {
+    localStorage.setItem(THEME_KEY, theme);
+  } catch {
+    // ignore storage errors
+  }
+  if (currentRuns.length) {
+    renderLegend(currentRuns);
+    renderChart(currentRuns);
+  }
+}
+
+function initTheme() {
+  let saved = null;
+  try {
+    saved = localStorage.getItem(THEME_KEY);
+  } catch {
+    saved = null;
+  }
+  const preferred = window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+  applyTheme(saved === "light" || saved === "dark" ? saved : preferred);
+}
 
 function el(tag, attrs = {}, text = null) {
   const node = document.createElementNS(SVG_NS, tag);
@@ -69,6 +107,7 @@ function readFormPayload() {
   const labelRaw = String(fd.get("label") || "").trim();
   return {
     modulation: String(fd.get("modulation")),
+    coding: String(fd.get("coding") || "uncoded"),
     ebno_db_start: Number(fd.get("ebno_db_start")),
     ebno_db_stop: Number(fd.get("ebno_db_stop")),
     ebno_db_step: Number(fd.get("ebno_db_step")),
@@ -94,10 +133,10 @@ async function checkHealth() {
   try {
     const data = await apiJson("/health");
     apiStatusEl.className = "status-pill status-ok";
-    apiStatusEl.innerHTML = `<span class="dot"></span><span>API online (v${data.version})</span>`;
+    apiStatusEl.innerHTML = `<span class="status-ring" aria-hidden="true"></span><span>API online (v${data.version})</span>`;
   } catch {
     apiStatusEl.className = "status-pill status-error";
-    apiStatusEl.innerHTML = `<span class="dot"></span><span>API offline</span>`;
+    apiStatusEl.innerHTML = `<span class="status-ring" aria-hidden="true"></span><span>API offline</span>`;
   }
 }
 
@@ -109,17 +148,19 @@ async function loadRunsList() {
       return;
     }
     runsListEl.innerHTML = "";
+    const colors = getThemeColors();
     for (const run of runs) {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = `run-item${run.id === activeRunId ? " active" : ""}`;
+      const codingTag = run.coding === "ldpc" ? "LDPC r=1/2" : "uncoded";
       btn.innerHTML = `
         <div class="run-item-top">
-          <span>${escapeHtml(run.label || `${run.modulation.toUpperCase()} sweep`)}</span>
-          <span style="color:${COLORS[run.modulation] || "#e5edf7"}">${run.modulation.toUpperCase()}</span>
+          <span>${escapeHtml(run.label || `${run.modulation.toUpperCase()} ${codingTag}`)}</span>
+          <span style="color:${colors[run.modulation] || colors.text}">${run.modulation.toUpperCase()}</span>
         </div>
         <div class="run-item-sub">
-          ${run.ebno_db_start}–${run.ebno_db_stop} dB · ${run.bit_count.toLocaleString()} bits · seed ${run.seed}
+          ${codingTag} · ${run.ebno_db_start}–${run.ebno_db_stop} dB · ${run.bit_count.toLocaleString()} bits · seed ${run.seed}
         </div>
       `;
       btn.addEventListener("click", () => openSavedRun(run.id));
@@ -211,9 +252,10 @@ function renderRuns(runs) {
   view = { ...fullView };
 
   const isCompare = runs.length > 1;
+  const codingLabel = (r) => (r.coding === "ldpc" ? "5G LDPC r=1/2" : "Uncoded");
   chartTitleEl.textContent = isCompare
-    ? "QPSK vs. 16-QAM at Equal Eb/N0 (Uncoded AWGN)"
-    : `${runs[0].request.modulation.toUpperCase()} — Monte Carlo vs. Theory (Uncoded AWGN)`;
+    ? `QPSK vs. 16-QAM at Equal Eb/N0 (${codingLabel(runs[0])}, AWGN)`
+    : `${runs[0].request.modulation.toUpperCase()} (${codingLabel(runs[0])}) — Simulated vs. Uncoded Theory`;
   chartMetaEl.textContent = isCompare
     ? `${runs[0].request.bit_count.toLocaleString()} bits/point · seed ${runs[0].request.seed} · CPU`
     : `${runs[0].request.bit_count.toLocaleString()} bits/point · seed ${runs[0].request.seed} · ${runs[0].runtime_seconds.toFixed(3)}s on ${runs[0].device}`;
@@ -271,16 +313,18 @@ function resetZoom() {
 }
 
 function renderLegend(runs) {
+  const colors = getThemeColors();
   chartLegendEl.innerHTML = "";
   for (const run of runs) {
     const mod = run.request.modulation;
-    const color = COLORS[mod] || "#e5edf7";
+    const color = colors[mod] || colors.text;
+    const codingShort = run.coding === "ldpc" ? "LDPC r=1/2" : "uncoded";
     const mc = document.createElement("span");
     mc.className = "legend-item";
-    mc.innerHTML = `<span class="swatch" style="background:${color}"></span>${mod.toUpperCase()} simulated`;
+    mc.innerHTML = `<span class="swatch" style="background:${color}"></span>${mod.toUpperCase()} ${codingShort}`;
     const th = document.createElement("span");
     th.className = "legend-item";
-    th.innerHTML = `<span class="swatch dashed" style="color:${color}"></span>${mod.toUpperCase()} theory`;
+    th.innerHTML = `<span class="swatch dashed" style="color:${color}"></span>${mod.toUpperCase()} theory*`;
     chartLegendEl.append(mc, th);
   }
 }
@@ -331,7 +375,7 @@ function renderTable(runs) {
     const mod = run.request.modulation.toUpperCase();
     for (const pt of run.points) {
       const status = pt.low_error_warning
-        ? `<span class="badge-warn">Low errors</span>`
+        ? `<span class="badge-warn">* Low errors</span>`
         : `<span class="badge-ok">OK</span>`;
       rows.push(`
         <tr>
@@ -354,6 +398,7 @@ function renderChart(runs) {
   tooltipEl.hidden = true;
   if (!runs.length || !view) return;
 
+  const colors = getThemeColors();
   const W = CHART_W;
   const H = CHART_H;
   const pad = CHART_PAD;
@@ -392,7 +437,7 @@ function renderChart(runs) {
         x2: W - pad.right,
         y1: py,
         y2: py,
-        stroke: "#1f2c40",
+        stroke: colors.grid,
         "stroke-width": 1,
       })
     );
@@ -402,7 +447,7 @@ function renderChart(runs) {
         {
           x: pad.left - 10,
           y: py + 4,
-          fill: "#93a4bd",
+          fill: colors.muted,
           "font-size": 11,
           "text-anchor": "end",
           "font-family": "ui-monospace, monospace",
@@ -426,7 +471,7 @@ function renderChart(runs) {
         x2: px,
         y1: pad.top,
         y2: H - pad.bottom,
-        stroke: "#182334",
+        stroke: colors.grid,
         "stroke-width": 1,
       })
     );
@@ -436,7 +481,7 @@ function renderChart(runs) {
         {
           x: px,
           y: H - pad.bottom + 18,
-          fill: "#93a4bd",
+          fill: colors.muted,
           "font-size": 11,
           "text-anchor": "middle",
           "font-family": "ui-monospace, monospace",
@@ -453,7 +498,7 @@ function renderChart(runs) {
       x2: pad.left,
       y1: pad.top,
       y2: H - pad.bottom,
-      stroke: "#3b4d68",
+      stroke: colors.axis,
       "stroke-width": 1.2,
     })
   );
@@ -463,7 +508,7 @@ function renderChart(runs) {
       x2: W - pad.right,
       y1: H - pad.bottom,
       y2: H - pad.bottom,
-      stroke: "#3b4d68",
+      stroke: colors.axis,
       "stroke-width": 1.2,
     })
   );
@@ -475,7 +520,7 @@ function renderChart(runs) {
       {
         x: pad.left + innerW / 2,
         y: H - 14,
-        fill: "#cbd5e1",
+        fill: colors.text,
         "font-size": 12,
         "text-anchor": "middle",
       },
@@ -488,7 +533,7 @@ function renderChart(runs) {
       {
         x: 18,
         y: pad.top + innerH / 2,
-        fill: "#cbd5e1",
+        fill: colors.text,
         "font-size": 12,
         "text-anchor": "middle",
         transform: `rotate(-90 18 ${pad.top + innerH / 2})`,
@@ -503,7 +548,7 @@ function renderChart(runs) {
 
   for (const run of runs) {
     const mod = run.request.modulation;
-    const color = COLORS[mod] || "#e5edf7";
+    const color = colors[mod] || colors.text;
 
     // Theoretical dashed curve
     const theoryPts = run.points
@@ -539,10 +584,10 @@ function renderChart(runs) {
       );
     }
 
-    // Data point dots
+    // Data point circles (concentric minimal style; no glow)
     for (const pt of run.points) {
       const cx = xScale(pt.ebno_db);
-      const cy = pt.observed_ber > 0 ? yScale(pt.observed_ber) : H - pad.bottom - 4;
+      const cy = pt.observed_ber > 0 ? yScale(pt.observed_ber) : H - pad.bottom - 5;
       if (pt.low_error_warning) {
         dataLayer.appendChild(
           el("circle", {
@@ -550,8 +595,8 @@ function renderChart(runs) {
             cy,
             r: 8,
             fill: "none",
-            stroke: "#facc15",
-            "stroke-width": 1.4,
+            stroke: colors.warn,
+            "stroke-width": 1.25,
             "stroke-dasharray": "2,2",
           })
         );
@@ -559,8 +604,8 @@ function renderChart(runs) {
       const dot = el("circle", {
         cx,
         cy,
-        r: 4.5,
-        fill: pt.observed_ber > 0 ? color : "#0b1120",
+        r: 4,
+        fill: pt.observed_ber > 0 ? color : colors.chartBg,
         stroke: color,
         "stroke-width": 2,
         style: "cursor:pointer",
@@ -572,8 +617,8 @@ function renderChart(runs) {
           <div><strong>${mod.toUpperCase()}</strong> @ ${pt.ebno_db.toFixed(2)} dB</div>
           <div>Errors: ${pt.error_count.toLocaleString()} / ${pt.bit_count.toLocaleString()}</div>
           <div>Observed: ${fmtBer(pt.observed_ber)}</div>
-          <div>Theory: ${fmtBer(pt.theoretical_ber)}</div>
-          ${pt.low_error_warning ? `<div style="color:#facc15">⚠ Low error count</div>` : ""}
+          <div>Theory*: ${fmtBer(pt.theoretical_ber)}</div>
+          ${pt.low_error_warning ? `<div style="color:${colors.warn}">* Low error count</div>` : ""}
         `;
         tooltipEl.style.left = `${Math.min(evt.clientX - rect.left + 12, rect.width - 210)}px`;
         tooltipEl.style.top = `${Math.max(evt.clientY - rect.top - 10, 8)}px`;
@@ -654,9 +699,15 @@ zoomInBtn.addEventListener("click", () => zoomAt(0.7));
 zoomOutBtn.addEventListener("click", () => zoomAt(1.4));
 zoomResetBtn.addEventListener("click", resetZoom);
 
+themeToggleBtn.addEventListener("click", () => {
+  const current = document.documentElement.getAttribute("data-theme") || "dark";
+  applyTheme(current === "dark" ? "light" : "dark");
+});
+
 formEl.addEventListener("submit", handleRunSubmit);
 compareBtn.addEventListener("click", handleCompare);
 refreshRunsBtn.addEventListener("click", loadRunsList);
 
+initTheme();
 checkHealth();
 loadRunsList();
