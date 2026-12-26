@@ -113,3 +113,24 @@ def test_api_enforces_sha256_api_key_when_configured(tmp_path: Path) -> None:
     ok = client.get("/api/simulations", headers={"X-API-Key": secret})
     assert ok.status_code == 200
     assert ok.json() == []
+
+
+def test_load_dotenv_file_respects_existing_env(tmp_path: Path, monkeypatch) -> None:
+    from sionna_link_lab.config import load_dotenv_file
+
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        "# comment line\n"
+        "LINK_LAB_TEST_NEW=\"hello\"\n"
+        "LINK_LAB_TEST_EXISTING=from-file\n",
+        encoding="utf-8",
+    )
+    monkeypatch.delenv("LINK_LAB_TEST_NEW", raising=False)
+    monkeypatch.setenv("LINK_LAB_TEST_EXISTING", "from-env")
+
+    load_dotenv_file(env_file)
+
+    import os
+
+    assert os.environ["LINK_LAB_TEST_NEW"] == "hello"
+    assert os.environ["LINK_LAB_TEST_EXISTING"] == "from-env"
