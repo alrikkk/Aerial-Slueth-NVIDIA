@@ -1,0 +1,86 @@
+import http from "node:http";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const PUBLIC_DIR = path.join(__dirname, "public");
+const PORT = Number(process.env.PORT || 3000);
+const API_ORIGIN = process.env.API_ORIGIN || "http://127.0.0.1:8000";
+
+const MIME_TYPES = {
+  ".html": "text/html; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".js": "application/javascript; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml",
+};
+
+function proxyToApi(req, res) {
+  const targetUrl = new URL(req.url || "/", API_ORIGIN);
+  const proxyReq = http.request(
+    targetUrl,
+    {
+      method: req.method,
+      headers: {
+        ...req.headers,
+        host: targetUrl.host,
+      },
+    },
+    (proxyRes) => {
+      res.writeHead(proxyRes.statusCode || 502, proxyRes.headers);
+      proxyRes.pipe(res, { end: true });
+    }
+  );
+
+  proxyReq.on("error", (err) => {
+    res.writeHead(502, { "Content-Type": "application/json; charset=utf-8" });
+    res.end(
+      JSON.stringify({
+        detail: `Cannot reach FastAPI backend at ${API_ORIGIN} (${err.code || err.message}).`,
+      })
+    );
+  });
+
+  req.pipe(proxyReq, { end: true });
+}
+
+function serveStatic(req, res) {
+  const urlPath = (req.url || "/").split("?")[0];
+  const requested = urlPath === "/" ? "/index.html" : urlPath;
+  const resolved = path.normalize(path.join(PUBLIC_DIR, requested));
+
+  if (!resolved.startsWith(PUBLIC_DIR)) {
+    res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8" });
+    res.end("Forbidden");
+    return;
+  }
+
+  fs.readFile(resolved, (err, content) => {
+    if (err) {
+      res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+      res.end("Not Found");
+      return;
+    }
+    const ext = path.extname(resolved);
+    res.writeHead(200, {
+      "Content-Type": MIME_TYPES[ext] || "application/octet-stream",
+      "Cache-Control": "no-store",
+    });
+    res.end(content);
+  });
+}
+
+const server = http.createServer((req, res) => {
+  const urlPath = (req.url || "/").split("?")[0];
+  if (urlPath === "/health" || urlPath.startsWith("/api/")) {
+    proxyToApi(req, res);
+    return;
+  }
+  serveStatic(req, res);
+});
+
+server.listen(PORT, "127.0.0.1", () => {
+  console.log(`Sionna Link Lab dashboard: http://127.0.0.1:${PORT}`);
+  console.log(`Proxying /api/* and /health -> ${API_ORIGIN}`);
+});
