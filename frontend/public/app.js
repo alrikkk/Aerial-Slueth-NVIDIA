@@ -223,18 +223,16 @@ async function handleCompare() {
       throw new Error("bit_count must be a multiple of 4 to compare QPSK and 16-QAM.");
     }
     const labelSuffix = base.label ? ` (${base.label})` : "";
-    const [qpskRun, qam16Run] = await Promise.all([
-      apiJson("/api/simulations", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...base, modulation: "qpsk", label: `Compare QPSK${labelSuffix}` }),
-      }),
-      apiJson("/api/simulations", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...base, modulation: "16qam", label: `Compare 16-QAM${labelSuffix}` }),
-      }),
-    ]);
+    const qpskRun = await apiJson("/api/simulations", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...base, modulation: "qpsk", label: `Compare QPSK${labelSuffix}` }),
+    });
+    const qam16Run = await apiJson("/api/simulations", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...base, modulation: "16qam", label: `Compare 16-QAM${labelSuffix}` }),
+    });
     activeRunId = qam16Run.id;
     renderRuns([qpskRun, qam16Run]);
     await loadRunsList();
