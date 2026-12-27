@@ -1,22 +1,31 @@
-# Sionna Link Lab
+# Sionna Link Lab (`alternate_windows` branch)
 
-A small local web app and CLI for running reproducible wireless-link BER simulations on CPU using [Sionna PHY](https://nvlabs.github.io/sionna/). Pick a modulation (`qpsk` or `16qam`), coding (`uncoded` or 5G `ldpc` rate 1/2), channel (`awgn` or `rayleigh` flat fading), an `Eb/N0` range in dB, a bit count (with optional adaptive `target_errors`), and a random seed. Each run is saved to SQLite with its parameters and package versions so it can be reopened and reproduced later.
+A local web app and CLI for running reproducible wireless-link BER simulations using [Sionna PHY](https://nvlabs.github.io/sionna/). This branch adds an isolated CUDA/NVIDIA GPU runner (`gpu_runner.py`) for Windows and Linux GPU machines while keeping the original CPU simulator (`simulator.py`) untouched so nothing clashes with `master`.
 
-This repo started from a hardware feasibility check for the NVIDIA 6G Developer Program on an Apple M5 Mac. The full platform breakdown, forum notes, and GPU/AODT requirements are kept in [aerial-verdict.md](aerial-verdict.md). For CUDA/NVIDIA GPU hosts, the separate `alternate_windows` branch adds an isolated `gpu_runner.py` module and setup guide.
+For the macOS CPU baseline, see the `master` branch. Hardware notes, forum findings, and Aerial/AODT requirements are in [aerial-verdict.md](aerial-verdict.md). Full CUDA installation notes live in [windows_gpu_setup.md](windows_gpu_setup.md).
 
 ## What is in here
 
-- `backend/sionna_link_lab/` — FastAPI backend, Sionna PHY CPU simulator (AWGN & Rayleigh flat fading, adaptive target-error batching), exact analytical BER formulas, Pydantic validation, lazy SQLite store, Matplotlib PNG export, and CLI.
+- `backend/sionna_link_lab/gpu_runner.py` — CUDA-accelerated Sionna PHY runner (`probe_nvidia_environment`, `run_gpu_simulation`, `run_with_fallback`).
+- `backend/sionna_link_lab/` — FastAPI backend, CPU fallback simulator (AWGN & Rayleigh flat fading, adaptive `target_errors` batching, 5G LDPC r=1/2), exact analytical BER formulas, Pydantic validation, lazy SQLite store, Matplotlib PNG export, and CLI.
 - `frontend/` — zero-dependency Node.js static server + reverse proxy (`server.js`) and browser dashboard (`public/`) with an interactive log-scale SVG chart (zoom/pan, hover tooltips, low-error warnings, saved runs, light/dark mode).
-- `tests/` — `pytest` suite covering theory checks, input bounds, SQLite storage, API endpoints, SHA-256 API key enforcement, `.env` loading, plot export, concurrency determinism, and real Sionna simulations (LDPC coding gain, Rayleigh fading, adaptive sampling).
+- `tests/` — `pytest` suite including `test_gpu_runner.py` (environment probe, no-CUDA error guard, and CPU fallback).
 
-## Setup
+## Setup (Windows / NVIDIA GPU)
 
-Python 3.12 and Node.js 20+ were used during development.
+Python 3.11 or 3.12, Node.js 20+, and an NVIDIA driver compatible with your CUDA PyTorch build.
 
-```bash
-python3.12 -m venv .venv
-.venv/bin/pip install -e ".[dev]"
+```powershell
+python -m venv .venv
+.venv\Scripts\Activate.ps1
+pip install torch --index-url https://download.pytorch.org/whl/cu124
+pip install -e ".[dev]"
+```
+
+Verify CUDA detection:
+
+```powershell
+python -c "from sionna_link_lab.gpu_runner import probe_nvidia_environment; print(probe_nvidia_environment())"
 ```
 
 The frontend has no npm dependencies to install.
@@ -25,14 +34,15 @@ The frontend has no npm dependencies to install.
 
 Backend (FastAPI on `127.0.0.1:8000`):
 
-```bash
-.venv/bin/uvicorn sionna_link_lab.api:app --reload
+```powershell
+.venv\Scripts\uvicorn sionna_link_lab.api:app --reload
 ```
 
 Frontend (Node.js proxy and dashboard on `127.0.0.1:3000`):
 
-```bash
-cd frontend && npm start
+```powershell
+cd frontend
+npm start
 ```
 
 Open `http://127.0.0.1:3000`. Interactive OpenAPI docs are available at `http://127.0.0.1:8000/docs`.
@@ -46,62 +56,23 @@ Copy `.env.example` to `.env` (gitignored) to override defaults without touching
 - `LINK_LAB_API_KEY_HASH` — optional one-way SHA-256 hex digest required on `/api/*` via `X-API-Key` (leave blank for open local dev; `/health` stays open)
 - `HOST`, `PORT`, `API_ORIGIN`, `LINK_LAB_API_KEY` — Node.js proxy settings; `LINK_LAB_API_KEY` is injected server-side only and never sent to the browser
 
-Generate a SHA-256 hash for `LINK_LAB_API_KEY_HASH`:
+## Optional GPU extensions
 
-```bash
-python3 -c "import hashlib; print(hashlib.sha256(b'your-key-here').hexdigest())"
+These are not bundled in `pyproject.toml`:
+
+- **Sionna RT (ray tracing):** install `sionna==2.2.1` instead of `sionna-no-rt==2.2.1`.
+- **Aerial CUDA-Accelerated RAN / `pyAerial` / AODT:** requires supported Linux + NVIDIA GPU environments and NGC access (see [aerial-verdict.md](aerial-verdict.md)).
+
+## CLI & Tests
+
+```powershell
+.venv\Scripts\sionna-link-lab --modulation qpsk --channel rayleigh --start 0 --stop 12 --step 3 --bits 50000 --target-errors 100 --seed 42 --plot qpsk_rayleigh.png
+.venv\Scripts\pytest -v
 ```
 
-## CLI
+## Notes & limitations
 
-Run sweeps without the browser, and optionally export a PNG plot:
-
-```bash
-.venv/bin/sionna-link-lab --modulation qpsk --start 0 --stop 6 --step 2 --bits 100000 --seed 42 --plot qpsk.png
-.venv/bin/sionna-link-lab --modulation qpsk --coding ldpc --start 0 --stop 4 --step 1 --bits 50000 --seed 42 --plot qpsk_ldpc.png
-.venv/bin/sionna-link-lab --modulation qpsk --channel rayleigh --start 0 --stop 12 --step 3 --bits 50000 --target-errors 100 --seed 42
-```
-
-Use `--no-save` to skip writing to SQLite, or `--json` for raw JSON output.
-
-## Tests
-
-```bash
-.venv/bin/pytest -v
-```
-
-## API endpoints
-
-| Method | Path | Notes |
-| --- | --- | --- |
-| `GET` | `/health` | Returns status and package version |
-| `POST` | `/api/simulations` | Validates params, runs sweep on CPU, saves and returns full run |
-| `GET` | `/api/simulations?limit=50` | Lists saved run summaries (newest first) |
-| `GET` | `/api/simulations/{run_id}` | Returns full saved run including points, seed, and package versions |
-
-Input bounds in `models.py`:
-
-- `modulation`: `qpsk` or `16qam`
-- `coding`: `uncoded` or `ldpc` (5G LDPC, `k=500`, `n=1000`, rate `1/2`)
-- `channel`: `awgn` or `rayleigh` (flat fading with perfect CSI equalization)
-- `ebno_db_start` / `ebno_db_stop`: `-10` to `30` dB (max 41 sweep points, step `0.1` to `10`)
-- `bit_count`: `1,000` to `1,000,000` (multiple of bits/symbol for `uncoded`, multiple of `500` for `ldpc`)
-- `target_errors` (optional): `1` to `10,000` — keeps sending batches of `bit_count` until this many errors are seen or `max_bits` (up to `5,000,000`) is hit
-- `seed`: `0` to `2^32 - 1`
-
-## How to use it
-
-1. Start the backend and frontend, then open `http://127.0.0.1:3000`.
-2. Use the default parameters (`0` to `8` dB, step `1`, `100,000` bits, seed `42`) and click **Run Simulation** for uncoded QPSK. The simulated curve tracks the dashed theoretical line downward as `Eb/N0` increases.
-3. Click **Compare QPSK vs 16-QAM** to overlay both modulations at equal `Eb/N0` (16-QAM carries twice the bits per symbol and needs higher `Eb/N0` for the same BER).
-4. Scroll to zoom into the curve or drag to pan; double-click or click **Reset** to return to the full view.
-5. Select an earlier entry under **Saved Runs** to reopen its curve, seed, bit count, and recorded package versions.
-6. Switch **Coding** to `5G LDPC (r=1/2)` to compare a coded run against the uncoded analytical baseline, or switch **Channel** to `Rayleigh fading` (optionally setting **Target errors** for higher `Eb/N0` points).
-
-## Limitations
-
-- Supports AWGN and Rayleigh flat fading (with perfect CSI). No multipath/frequency-selective fading, MIMO, synchronization errors, RF impairments, or real cellular stack (no pyAerial/CUDA/AODT on macOS — see the `alternate_windows` branch for the separate GPU runner module).
+- `run_gpu_simulation()` requires CUDA and raises a `RuntimeError` with setup guidance when CUDA is unavailable; `run_with_fallback()` uses CUDA when present and falls back to the CPU simulator otherwise.
+- FastAPI endpoints currently invoke the CPU simulator by default for cross-platform consistency; call `gpu_runner.run_gpu_simulation` or `gpu_runner.run_with_fallback` directly for CUDA sweeps.
+- Supports AWGN and Rayleigh flat fading (perfect CSI), uncoded and 5G LDPC (r=1/2, `k=500`, `n=1000`). Dashed reference curves always show the *uncoded* analytical BER for the chosen channel.
 - This is a local PHY simulation for learning and reproducibility, not a claim of 5G or 6G system performance.
-- In fixed-bit mode, high `Eb/N0` points produce very few or zero bit errors. Pass `target_errors` (UI or `--target-errors`) to accumulate additional batches up to `max_bits`, or inspect the `< 100` error flag.
-- For `ldpc` runs, the dashed reference line is still the *uncoded* analytical BER for the chosen channel so coding gain is visually clear; finite-length 5G LDPC under BP decoding has no simple closed-form BER curve.
-- Runs execute synchronously on CPU. Input bounds keep individual sweeps quick and safe on a laptop.
