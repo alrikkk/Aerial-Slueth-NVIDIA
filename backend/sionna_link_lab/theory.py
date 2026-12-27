@@ -19,8 +19,8 @@ def bits_per_symbol(modulation: str) -> int:
     return MODULATION_BITS_PER_SYMBOL[key]
 
 
-def theoretical_ber(modulation: str, ebno_db: float) -> float:
-    """Return exact theoretical BER for uncoded Gray-coded QAM in AWGN.
+def theoretical_ber(modulation: str, ebno_db: float, channel: str = "awgn") -> float:
+    """Return exact theoretical BER for uncoded Gray-coded QAM.
 
     Parameters
     ----------
@@ -28,24 +28,47 @@ def theoretical_ber(modulation: str, ebno_db: float) -> float:
         One of ``"qpsk"`` or ``"16qam"``.
     ebno_db:
         Signal energy per bit relative to noise power spectral density, in dB.
+    channel:
+        One of ``"awgn"`` or ``"rayleigh"`` (flat fading with perfect CSI).
     """
     key = modulation.lower()
+    ch = channel.lower()
     ebno_linear = 10.0 ** (ebno_db / 10.0)
 
-    if key == "qpsk":
-        # Pb = 0.5 * erfc(sqrt(Eb/N0))
-        return 0.5 * math.erfc(math.sqrt(ebno_linear))
+    if ch == "awgn":
+        if key == "qpsk":
+            # Pb = 0.5 * erfc(sqrt(Eb/N0))
+            return 0.5 * math.erfc(math.sqrt(ebno_linear))
 
-    if key == "16qam":
-        # Exact BER for Gray-coded square 16-QAM in AWGN:
-        # alpha = sqrt((2/5) * Eb/N0)
-        # Pb = (3/8)*erfc(alpha) + (2/8)*erfc(3*alpha) - (1/8)*erfc(5*alpha)
-        alpha = math.sqrt(0.4 * ebno_linear)
-        return (
-            3.0 * math.erfc(alpha)
-            + 2.0 * math.erfc(3.0 * alpha)
-            - math.erfc(5.0 * alpha)
-        ) / 8.0
+        if key == "16qam":
+            # Exact BER for Gray-coded square 16-QAM in AWGN:
+            # alpha = sqrt((2/5) * Eb/N0)
+            # Pb = (3/8)*erfc(alpha) + (2/8)*erfc(3*alpha) - (1/8)*erfc(5*alpha)
+            alpha = math.sqrt(0.4 * ebno_linear)
+            return (
+                3.0 * math.erfc(alpha)
+                + 2.0 * math.erfc(3.0 * alpha)
+                - math.erfc(5.0 * alpha)
+            ) / 8.0
+
+    elif ch == "rayleigh":
+        def _rayleigh_erfc_avg(scale: float) -> float:
+            # E[erfc(sqrt(scale * gamma))] = 1 - sqrt((scale * g) / (1 + scale * g))
+            term = scale * ebno_linear
+            return 1.0 - math.sqrt(term / (1.0 + term))
+
+        if key == "qpsk":
+            return 0.5 * _rayleigh_erfc_avg(1.0)
+
+        if key == "16qam":
+            # Exact expectation of the Gray-coded 16-QAM AWGN BER over Rayleigh fading.
+            return (
+                3.0 * _rayleigh_erfc_avg(0.4)
+                + 2.0 * _rayleigh_erfc_avg(3.6)
+                - _rayleigh_erfc_avg(10.0)
+            ) / 8.0
+    else:
+        raise ValueError(f"Unsupported channel '{channel}'. Supported: awgn, rayleigh.")
 
     supported = ", ".join(sorted(MODULATION_BITS_PER_SYMBOL))
     raise ValueError(f"Unsupported modulation '{modulation}'. Supported: {supported}.")
