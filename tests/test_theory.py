@@ -35,3 +35,17 @@ def test_binomial_std() -> None:
     assert math.isclose(std, 0.00085126, rel_tol=1e-4)
     with pytest.raises(ValueError):
         binomial_std(0.1, 0)
+
+
+def test_rayleigh_ber_exceeds_awgn_and_decreases() -> None:
+    ebno = [0.0, 5.0, 10.0, 15.0]
+    ray_qpsk = [theoretical_ber("qpsk", x, channel="rayleigh") for x in ebno]
+    awgn_qpsk = [theoretical_ber("qpsk", x, channel="awgn") for x in ebno]
+    assert all(b < a for a, b in zip(ray_qpsk, ray_qpsk[1:]))
+    assert all(r > a for r, a in zip(ray_qpsk, awgn_qpsk))
+
+    # Exact QPSK Rayleigh BER at 0 dB (gamma=1): 0.5 * (1 - 1/sqrt(2))
+    assert math.isclose(ray_qpsk[0], 0.5 * (1.0 - 1.0 / math.sqrt(2.0)), rel_tol=1e-6)
+
+    with pytest.raises(ValueError, match="Unsupported channel"):
+        theoretical_ber("qpsk", 0.0, channel="rician")
