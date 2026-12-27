@@ -60,3 +60,11 @@ def test_store_does_not_create_db_on_init(tmp_path: Path) -> None:
     assert not db_file.exists()
     assert store.list() == []
     assert db_file.exists()
+
+
+def test_delete_run(tmp_path: Path) -> None:
+    store = RunStore(tmp_path / "delete.db")
+    store.save(_sample_run("to-delete", "temp"))
+    assert store.delete("to-delete") is True
+    assert store.delete("to-delete") is False
+    assert store.get("to-delete") is None
