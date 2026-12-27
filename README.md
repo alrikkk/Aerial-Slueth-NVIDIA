@@ -86,14 +86,14 @@ Input bounds in `models.py`:
 - `bit_count`: `1,000` to `1,000,000` (multiple of bits/symbol for `uncoded`, multiple of `500` for `ldpc`)
 - `seed`: `0` to `2^32 - 1`
 
-## 60-second demo
+## How to use it
 
 1. Start the backend and frontend, then open `http://127.0.0.1:3000`.
-2. Leave defaults (`0` to `8` dB, step `1`, `100,000` bits, seed `42`) and click **Run Simulation** for uncoded QPSK. The simulated curve should track the dashed theoretical line downward as `Eb/N0` increases.
+2. Use the default parameters (`0` to `8` dB, step `1`, `100,000` bits, seed `42`) and click **Run Simulation** for uncoded QPSK. The simulated curve tracks the dashed theoretical line downward as `Eb/N0` increases.
 3. Click **Compare QPSK vs 16-QAM** to overlay both modulations at equal `Eb/N0` (16-QAM carries twice the bits per symbol and needs higher `Eb/N0` for the same BER).
-4. Scroll to zoom into the curve or drag to pan; double-click or click **Reset** to zoom back out.
-5. Click an earlier run in **Saved Runs** to reopen its curve, seed, bit count, and recorded package versions.
-6. Optionally switch **Coding** to `5G LDPC (r=1/2)` to compare a coded run against the uncoded analytical baseline.
+4. Scroll to zoom into the curve or drag to pan; double-click or click **Reset** to return to the full view.
+5. Select an earlier entry under **Saved Runs** to reopen its curve, seed, bit count, and recorded package versions.
+6. Switch **Coding** to `5G LDPC (r=1/2)` to compare a coded run against the uncoded analytical baseline.
 
 ## Limitations
 
