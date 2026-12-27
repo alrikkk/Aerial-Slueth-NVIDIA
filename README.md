@@ -82,8 +82,10 @@ Input bounds in `models.py`:
 
 - `modulation`: `qpsk` or `16qam`
 - `coding`: `uncoded` or `ldpc` (5G LDPC, `k=500`, `n=1000`, rate `1/2`)
+- `channel`: `awgn` or `rayleigh` (flat fading with perfect CSI equalization)
 - `ebno_db_start` / `ebno_db_stop`: `-10` to `30` dB (max 41 sweep points, step `0.1` to `10`)
 - `bit_count`: `1,000` to `1,000,000` (multiple of bits/symbol for `uncoded`, multiple of `500` for `ldpc`)
+- `target_errors` (optional): `1` to `10,000` — keeps sending batches of `bit_count` until this many errors are seen or `max_bits` (up to `5,000,000`) is hit
 - `seed`: `0` to `2^32 - 1`
 
 ## How to use it
@@ -97,8 +99,8 @@ Input bounds in `models.py`:
 
 ## Limitations
 
-- AWGN channel only. No fading, multipath, MIMO, synchronization errors, RF impairments, or real cellular stack (no pyAerial/CUDA/AODT).
+- Supports AWGN and Rayleigh flat fading (with perfect CSI). No multipath/frequency-selective fading, MIMO, synchronization errors, RF impairments, or real cellular stack (no pyAerial/CUDA/AODT on macOS — see the `alternate_windows` branch for the separate GPU runner module).
 - This is a local PHY simulation for learning and reproducibility, not a claim of 5G or 6G system performance.
-- High `Eb/N0` points produce very few or zero bit errors at 100k bits. Any point with fewer than 100 errors is flagged in the UI, CLI, and PNG plot because its Monte Carlo estimate has high relative variance.
-- For `ldpc` runs, the dashed reference line is still the *uncoded* analytical BER so the coding gain is visually clear; it is not a theoretical LDPC curve.
+- In fixed-bit mode, high `Eb/N0` points produce very few or zero bit errors. Pass `target_errors` (UI or `--target-errors`) to accumulate additional batches up to `max_bits`, or inspect the `< 100` error flag.
+- For `ldpc` runs, the dashed reference line is still the *uncoded* analytical BER for the chosen channel so coding gain is visually clear; finite-length 5G LDPC under BP decoding has no simple closed-form BER curve.
 - Runs execute synchronously on CPU. Input bounds keep individual sweeps quick and safe on a laptop.
