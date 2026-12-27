@@ -110,3 +110,38 @@ def test_concurrent_runs_match_sequential_runs() -> None:
 
     assert conc_qpsk == seq_qpsk
     assert conc_qam16 == seq_qam16
+
+
+def test_rayleigh_qpsk_matches_theory() -> None:
+    req = SimulationRequest(
+        modulation="qpsk",
+        channel="rayleigh",
+        ebno_db_start=0.0,
+        ebno_db_stop=10.0,
+        ebno_db_step=5.0,
+        bit_count=100_000,
+        seed=42,
+    )
+    run = run_simulation(req)
+    assert run.channel == "rayleigh"
+    for pt in run.points:
+        assert abs(pt.observed_ber - pt.theoretical_ber) < 5 * pt.theoretical_sigma
+    assert run.points[-1].observed_ber < run.points[0].observed_ber
+
+
+def test_adaptive_target_errors_accumulates_batches() -> None:
+    req = SimulationRequest(
+        modulation="qpsk",
+        channel="awgn",
+        ebno_db_start=8.0,
+        ebno_db_stop=8.0,
+        bit_count=10_000,
+        target_errors=30,
+        max_bits=500_000,
+        seed=42,
+    )
+    run = run_simulation(req)
+    pt = run.points[0]
+    assert pt.error_count >= 30
+    assert pt.bit_count >= 10_000
+    assert pt.bit_count % 10_000 == 0
