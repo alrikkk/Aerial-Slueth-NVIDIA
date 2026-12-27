@@ -73,6 +73,6 @@ These are not bundled in `pyproject.toml`:
 ## Notes & limitations
 
 - `run_gpu_simulation()` requires CUDA and raises a `RuntimeError` with setup guidance when CUDA is unavailable; `run_with_fallback()` uses CUDA when present and falls back to the CPU simulator otherwise.
-- FastAPI endpoints currently invoke the CPU simulator by default for cross-platform consistency; call `gpu_runner.run_gpu_simulation` or `gpu_runner.run_with_fallback` directly for CUDA sweeps.
+- FastAPI endpoints on this branch use `gpu_runner.run_with_fallback` by default, automatically using CUDA when available and falling back to CPU otherwise.
 - Supports AWGN and Rayleigh flat fading (perfect CSI), uncoded and 5G LDPC (r=1/2, `k=500`, `n=1000`). Dashed reference curves always show the *uncoded* analytical BER for the chosen channel.
 - This is a local PHY simulation for learning and reproducibility, not a claim of 5G or 6G system performance.
