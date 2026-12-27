@@ -105,13 +105,16 @@ function showFormError(message) {
 function readFormPayload() {
   const fd = new FormData(formEl);
   const labelRaw = String(fd.get("label") || "").trim();
+  const targetRaw = String(fd.get("target_errors") || "").trim();
   return {
     modulation: String(fd.get("modulation")),
     coding: String(fd.get("coding") || "uncoded"),
+    channel: String(fd.get("channel") || "awgn"),
     ebno_db_start: Number(fd.get("ebno_db_start")),
     ebno_db_stop: Number(fd.get("ebno_db_stop")),
     ebno_db_step: Number(fd.get("ebno_db_step")),
     bit_count: Number(fd.get("bit_count")),
+    target_errors: targetRaw ? Number(targetRaw) : null,
     seed: Number(fd.get("seed")),
     label: labelRaw || null,
   };
@@ -160,7 +163,7 @@ async function loadRunsList() {
           <span style="color:${colors[run.modulation] || colors.text}">${run.modulation.toUpperCase()}</span>
         </div>
         <div class="run-item-sub">
-          ${codingTag} · ${run.ebno_db_start}–${run.ebno_db_stop} dB · ${run.bit_count.toLocaleString()} bits · seed ${run.seed}
+          ${run.channel.toUpperCase()} · ${codingTag} · ${run.ebno_db_start}–${run.ebno_db_stop} dB · seed ${run.seed}
         </div>
       `;
       btn.addEventListener("click", () => openSavedRun(run.id));
@@ -251,12 +254,13 @@ function renderRuns(runs) {
 
   const isCompare = runs.length > 1;
   const codingLabel = (r) => (r.coding === "ldpc" ? "5G LDPC r=1/2" : "Uncoded");
+  const channelLabel = (r) => (r.channel === "rayleigh" ? "Rayleigh" : "AWGN");
   chartTitleEl.textContent = isCompare
-    ? `QPSK vs. 16-QAM at Equal Eb/N0 (${codingLabel(runs[0])}, AWGN)`
-    : `${runs[0].request.modulation.toUpperCase()} (${codingLabel(runs[0])}) — Simulated vs. Uncoded Theory`;
+    ? `QPSK vs. 16-QAM at Equal Eb/N0 (${codingLabel(runs[0])}, ${channelLabel(runs[0])})`
+    : `${runs[0].request.modulation.toUpperCase()} (${codingLabel(runs[0])}, ${channelLabel(runs[0])}) — Simulated vs. Theory*`;
   chartMetaEl.textContent = isCompare
-    ? `${runs[0].request.bit_count.toLocaleString()} bits/point · seed ${runs[0].request.seed} · CPU`
-    : `${runs[0].request.bit_count.toLocaleString()} bits/point · seed ${runs[0].request.seed} · ${runs[0].runtime_seconds.toFixed(3)}s on ${runs[0].device}`;
+    ? `${runs[0].request.bit_count.toLocaleString()} bits/batch · seed ${runs[0].request.seed} · CPU`
+    : `${runs[0].request.bit_count.toLocaleString()} bits/batch · seed ${runs[0].request.seed} · ${runs[0].runtime_seconds.toFixed(3)}s on ${runs[0].device}`;
 
   renderLegend(runs);
   renderChart(runs);
