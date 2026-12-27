@@ -16,8 +16,8 @@ from sionna_link_lab.config import (
     DEFAULT_DB_PATH,
     verify_api_key,
 )
+from sionna_link_lab.gpu_runner import run_with_fallback
 from sionna_link_lab.models import SimulationRequest, SimulationRun, SimulationSummary
-from sionna_link_lab.simulator import run_simulation
 from sionna_link_lab.storage import RunStore
 
 RunnerFn = Callable[[SimulationRequest], SimulationRun]
@@ -38,7 +38,7 @@ def create_app(
         else os.environ.get(API_KEY_HASH_ENV, "").strip() or None
     )
     store = RunStore(resolved_db)
-    sim_runner = runner or run_simulation
+    sim_runner = runner or run_with_fallback
 
     app = FastAPI(
         title="Sionna Link Lab API",
