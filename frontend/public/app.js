@@ -7,6 +7,10 @@ const themeLabelEl = document.getElementById("theme-label");
 const formEl = document.getElementById("sim-form");
 const runBtn = document.getElementById("run-btn");
 const compareBtn = document.getElementById("compare-btn");
+const compareLdpcBtn = document.getElementById("compare-ldpc-btn");
+const exportCsvBtn = document.getElementById("export-csv-btn");
+const exportJsonBtn = document.getElementById("export-json-btn");
+const deleteRunBtn = document.getElementById("delete-run-btn");
 const refreshRunsBtn = document.getElementById("refresh-runs-btn");
 const formErrorEl = document.getElementById("form-error");
 const runsListEl = document.getElementById("runs-list");
@@ -89,7 +93,16 @@ function fmtBer(val) {
 function setBusy(busy) {
   runBtn.disabled = busy;
   compareBtn.disabled = busy;
+  compareLdpcBtn.disabled = busy;
   runBtn.textContent = busy ? "Running…" : "Run Simulation";
+}
+
+function seriesColor(run, idx, colors) {
+  // When comparing LDPC vs uncoded for the same modulation, give LDPC the secondary accent.
+  if (currentRuns.length > 1 && currentRuns[0].request.modulation === currentRuns[1].request.modulation) {
+    return run.coding === "ldpc" ? colors["16qam"] : colors.qpsk;
+  }
+  return colors[run.request.modulation] || (idx % 2 === 0 ? colors.qpsk : colors["16qam"]);
 }
 
 function showFormError(message) {
@@ -246,6 +259,123 @@ async function handleCompare() {
   }
 }
 
+async function handleCompareLdpc() {
+  showFormError("");
+  setBusy(true);
+  try {
+    const base = readFormPayload();
+    if (base.bit_count % 500 !== 0) {
+      throw new Error("bit_count must be a multiple of 500 to compare LDPC vs. uncoded.");
+    }
+    const labelSuffix = base.label ? ` (${base.label})` : "";
+    const uncodedRun = await apiJson("/api/simulations", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...base, coding: "uncoded", label: `Uncoded ${base.modulation.toUpperCase()}${labelSuffix}` }),
+    });
+    const ldpcRun = await apiJson("/api/simulations", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...base, coding: "ldpc", label: `LDPC ${base.modulation.toUpperCase()}${labelSuffix}` }),
+    });
+    activeRunId = ldpcRun.id;
+    renderRuns([uncodedRun, ldpcRun]);
+    await loadRunsList();
+  } catch (err) {
+    showFormError(err.message);
+  } finally {
+    setBusy(false);
+  }
+}
+
+function downloadBlob(filename, content, mimeType) {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+function handleExportJson() {
+  if (!currentRuns.length) return;
+  const payload = currentRuns.length === 1 ? currentRuns[0] : currentRuns;
+  const name = `sionna-run-${currentRuns[0].id.slice(0, 8)}.json`;
+  downloadBlob(name, JSON.stringify(payload, null, 2), "application/json");
+}
+
+function handleExportCsv() {
+  if (!currentRuns.length) return;
+  const header = [
+    "run_id",
+    "modulation",
+    "coding",
+    "channel",
+    "seed",
+    "ebno_db",
+    "bit_count",
+    "error_count",
+    "observed_ber",
+    "theoretical_ber",
+    "low_error_warning",
+  ];
+  const lines = [header.join(",")];
+  for (const run of currentRuns) {
+    for (const pt of run.points) {
+      lines.push(
+        [
+          run.id,
+          run.request.modulation,
+          run.coding,
+          run.channel,
+          run.request.seed,
+          pt.ebno_db,
+          pt.bit_count,
+          pt.error_count,
+          pt.observed_ber,
+          pt.theoretical_ber,
+          pt.low_error_warning ? `"${pt.low_error_warning.replace(/"/g, '""')}"` : "",
+        ].join(",")
+      );
+    }
+  }
+  const name = `sionna-run-${currentRuns[0].id.slice(0, 8)}.csv`;
+  downloadBlob(name, lines.join("\n"), "text/csv;charset=utf-8");
+}
+
+async function handleDeleteCurrentRun() {
+  if (!currentRuns.length) return;
+  showFormError("");
+  try {
+    for (const run of currentRuns) {
+      const res = await fetch(`/api/simulations/${encodeURIComponent(run.id)}`, {
+        method: "DELETE",
+      });
+      if (!res.ok && res.status !== 404) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.detail || `Delete failed (${res.status})`);
+      }
+    }
+    currentRuns = [];
+    activeRunId = null;
+    fullView = null;
+    view = null;
+    chartEl.innerHTML = "";
+    chartLegendEl.innerHTML = "";
+    warningsBoxEl.hidden = true;
+    metadataCardEl.hidden = true;
+    chartTitleEl.textContent = "Bit-Error Rate (BER) vs. Eb/N0";
+    chartMetaEl.textContent = "Run a simulation or pick a saved run to plot simulated vs. theoretical BER.";
+    tableBodyEl.innerHTML = `<tr><td colspan="7" class="muted center">No data loaded.</td></tr>`;
+    await loadRunsList();
+  } catch (err) {
+    showFormError(err.message);
+  }
+}
+
 function renderRuns(runs) {
   if (!runs.length) return;
   currentRuns = runs;
@@ -255,8 +385,11 @@ function renderRuns(runs) {
   const isCompare = runs.length > 1;
   const codingLabel = (r) => (r.coding === "ldpc" ? "5G LDPC r=1/2" : "Uncoded");
   const channelLabel = (r) => (r.channel === "rayleigh" ? "Rayleigh" : "AWGN");
+  const sameMod = isCompare && runs[0].request.modulation === runs[1].request.modulation;
   chartTitleEl.textContent = isCompare
-    ? `QPSK vs. 16-QAM at Equal Eb/N0 (${codingLabel(runs[0])}, ${channelLabel(runs[0])})`
+    ? sameMod
+      ? `${runs[0].request.modulation.toUpperCase()} — Uncoded vs. 5G LDPC r=1/2 (${channelLabel(runs[0])})`
+      : `QPSK vs. 16-QAM at Equal Eb/N0 (${codingLabel(runs[0])}, ${channelLabel(runs[0])})`
     : `${runs[0].request.modulation.toUpperCase()} (${codingLabel(runs[0])}, ${channelLabel(runs[0])}) — Simulated vs. Theory*`;
   chartMetaEl.textContent = isCompare
     ? `${runs[0].request.bit_count.toLocaleString()} bits/batch · seed ${runs[0].request.seed} · CPU`
@@ -317,18 +450,21 @@ function resetZoom() {
 function renderLegend(runs) {
   const colors = getThemeColors();
   chartLegendEl.innerHTML = "";
-  for (const run of runs) {
+  runs.forEach((run, idx) => {
     const mod = run.request.modulation;
-    const color = colors[mod] || colors.text;
+    const color = seriesColor(run, idx, colors);
     const codingShort = run.coding === "ldpc" ? "LDPC r=1/2" : "uncoded";
     const mc = document.createElement("span");
     mc.className = "legend-item";
     mc.innerHTML = `<span class="swatch" style="background:${color}"></span>${mod.toUpperCase()} ${codingShort}`;
-    const th = document.createElement("span");
-    th.className = "legend-item";
-    th.innerHTML = `<span class="swatch dashed" style="color:${color}"></span>${mod.toUpperCase()} theory*`;
-    chartLegendEl.append(mc, th);
-  }
+    chartLegendEl.append(mc);
+    if (idx === 0 || runs[0].request.modulation !== run.request.modulation) {
+      const th = document.createElement("span");
+      th.className = "legend-item";
+      th.innerHTML = `<span class="swatch dashed" style="color:${color}"></span>${mod.toUpperCase()} theory*`;
+      chartLegendEl.append(th);
+    }
+  });
 }
 
 function renderWarnings(runs) {
@@ -548,9 +684,9 @@ function renderChart(runs) {
   const dataLayer = el("g", { "clip-path": "url(#plot-clip)" });
   chartEl.appendChild(dataLayer);
 
-  for (const run of runs) {
+  runs.forEach((run, idx) => {
     const mod = run.request.modulation;
-    const color = colors[mod] || colors.text;
+    const color = seriesColor(run, idx, colors);
 
     // Theoretical dashed curve
     const theoryPts = run.points
@@ -630,7 +766,7 @@ function renderChart(runs) {
       });
       dataLayer.appendChild(dot);
     }
-  }
+  });
 }
 
 function getSvgPointerNorm(evt) {
@@ -708,6 +844,10 @@ themeToggleBtn.addEventListener("click", () => {
 
 formEl.addEventListener("submit", handleRunSubmit);
 compareBtn.addEventListener("click", handleCompare);
+compareLdpcBtn.addEventListener("click", handleCompareLdpc);
+exportCsvBtn.addEventListener("click", handleExportCsv);
+exportJsonBtn.addEventListener("click", handleExportJson);
+deleteRunBtn.addEventListener("click", handleDeleteCurrentRun);
 refreshRunsBtn.addEventListener("click", loadRunsList);
 
 initTheme();
