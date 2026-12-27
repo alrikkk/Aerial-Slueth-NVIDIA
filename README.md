@@ -1,14 +1,14 @@
 # Sionna Link Lab
 
-A small local web app and CLI for running reproducible wireless-link BER simulations on CPU using [Sionna PHY](https://nvlabs.github.io/sionna/). Pick a modulation (`qpsk` or `16qam`), coding (`uncoded` or 5G `ldpc` rate 1/2), an `Eb/N0` range in dB, a bit count, and a random seed. Each run is saved to SQLite with its parameters and package versions so it can be reopened and reproduced later.
+A small local web app and CLI for running reproducible wireless-link BER simulations on CPU using [Sionna PHY](https://nvlabs.github.io/sionna/). Pick a modulation (`qpsk` or `16qam`), coding (`uncoded` or 5G `ldpc` rate 1/2), channel (`awgn` or `rayleigh` flat fading), an `Eb/N0` range in dB, a bit count (with optional adaptive `target_errors`), and a random seed. Each run is saved to SQLite with its parameters and package versions so it can be reopened and reproduced later.
 
-This repo started from a hardware feasibility check for the NVIDIA 6G Developer Program on an Apple M5 Mac. The full platform breakdown, forum notes, and GPU/AODT requirements are kept in [aerial-verdict.md](aerial-verdict.md).
+This repo started from a hardware feasibility check for the NVIDIA 6G Developer Program on an Apple M5 Mac. The full platform breakdown, forum notes, and GPU/AODT requirements are kept in [aerial-verdict.md](aerial-verdict.md). For CUDA/NVIDIA GPU hosts, the separate `alternate_windows` branch adds an isolated `gpu_runner.py` module and setup guide.
 
 ## What is in here
 
-- `backend/sionna_link_lab/` — FastAPI backend, Sionna PHY CPU simulator, theoretical AWGN BER formulas, Pydantic validation, lazy SQLite store, Matplotlib PNG export, and CLI.
-- `frontend/` — zero-dependency Node.js static server + reverse proxy (`server.js`) and browser dashboard (`public/`) with an interactive log-scale SVG chart (zoom/pan, hover tooltips, low-error warnings, saved runs).
-- `tests/` — `pytest` suite covering theory checks, input bounds, SQLite storage, API endpoints, SHA-256 API key enforcement, plot export, and real Sionna simulations (including LDPC coding gain).
+- `backend/sionna_link_lab/` — FastAPI backend, Sionna PHY CPU simulator (AWGN & Rayleigh flat fading, adaptive target-error batching), exact analytical BER formulas, Pydantic validation, lazy SQLite store, Matplotlib PNG export, and CLI.
+- `frontend/` — zero-dependency Node.js static server + reverse proxy (`server.js`) and browser dashboard (`public/`) with an interactive log-scale SVG chart (zoom/pan, hover tooltips, low-error warnings, saved runs, light/dark mode).
+- `tests/` — `pytest` suite covering theory checks, input bounds, SQLite storage, API endpoints, SHA-256 API key enforcement, `.env` loading, plot export, concurrency determinism, and real Sionna simulations (LDPC coding gain, Rayleigh fading, adaptive sampling).
 
 ## Setup
 
@@ -59,6 +59,7 @@ Run sweeps without the browser, and optionally export a PNG plot:
 ```bash
 .venv/bin/sionna-link-lab --modulation qpsk --start 0 --stop 6 --step 2 --bits 100000 --seed 42 --plot qpsk.png
 .venv/bin/sionna-link-lab --modulation qpsk --coding ldpc --start 0 --stop 4 --step 1 --bits 50000 --seed 42 --plot qpsk_ldpc.png
+.venv/bin/sionna-link-lab --modulation qpsk --channel rayleigh --start 0 --stop 12 --step 3 --bits 50000 --target-errors 100 --seed 42
 ```
 
 Use `--no-save` to skip writing to SQLite, or `--json` for raw JSON output.
@@ -95,7 +96,7 @@ Input bounds in `models.py`:
 3. Click **Compare QPSK vs 16-QAM** to overlay both modulations at equal `Eb/N0` (16-QAM carries twice the bits per symbol and needs higher `Eb/N0` for the same BER).
 4. Scroll to zoom into the curve or drag to pan; double-click or click **Reset** to return to the full view.
 5. Select an earlier entry under **Saved Runs** to reopen its curve, seed, bit count, and recorded package versions.
-6. Switch **Coding** to `5G LDPC (r=1/2)` to compare a coded run against the uncoded analytical baseline.
+6. Switch **Coding** to `5G LDPC (r=1/2)` to compare a coded run against the uncoded analytical baseline, or switch **Channel** to `Rayleigh fading` (optionally setting **Target errors** for higher `Eb/N0` points).
 
 ## Limitations
 
