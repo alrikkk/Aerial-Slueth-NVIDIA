@@ -52,20 +52,34 @@ def _error_warning(error_count: int, ebno_db: float) -> str | None:
 
 
 def run_simulation(request: SimulationRequest) -> SimulationRun:
-    """Execute a seeded AWGN sweep (uncoded or 5G LDPC rate 1/2) on CPU.
+    """Execute a seeded link sweep (AWGN or Rayleigh, uncoded or 5G LDPC r=1/2) on CPU.
+
+    When ``request.target_errors`` is set, each Eb/N0 point runs additional batches
+    of ``bit_count`` bits until at least ``target_errors`` bit errors are observed
+    or ``max_bits`` (defaulting to ``min(bit_count * 10, 5_000_000)``) is reached.
 
     Sionna is imported lazily so schema validation, theory checks, and storage
     tests stay fast and decoupled from PyTorch startup.
     """
+    import torch
     from sionna.phy import config
     from sionna.phy.channel import AWGN
     from sionna.phy.mapping import BinarySource, Demapper, Mapper
     from sionna.phy.utils import ebnodb2no
 
+    from sionna_link_lab.models import MAX_ADAPTIVE_BITS
+
     start_time = time.perf_counter()
     device = "cpu"
     k = bits_per_symbol(request.modulation)
     is_ldpc = request.coding == "ldpc"
+    is_rayleigh = request.channel == "rayleigh"
+
+    max_bits_cap = (
+        request.max_bits
+        if request.max_bits is not None
+        else min(request.bit_count * 10, MAX_ADAPTIVE_BITS)
+    )
 
     # Sionna's global config.seed / PyTorch RNG state is process-wide, so
     # serialize simulation execution to guarantee bit-exact reproducibility
@@ -76,7 +90,7 @@ def run_simulation(request: SimulationRequest) -> SimulationRun:
 
         source = BinarySource(device=device)
         mapper = Mapper("qam", k, device=device)
-        channel = AWGN(device=device)
+        awgn = AWGN(device=device)
 
         if is_ldpc:
             from sionna.phy.fec.ldpc import LDPC5GDecoder, LDPC5GEncoder
@@ -97,43 +111,80 @@ def run_simulation(request: SimulationRequest) -> SimulationRun:
                 device=device,
             )
             demapper = Demapper("app", "qam", k, hard_out=False, device=device)
-            bits = source([num_codewords, LDPC_INFO_BITS])
-            coded_bits = encoder(bits)
-            symbols = mapper(coded_bits)
-            actual_bit_count = int(bits.numel())
+
+            def _make_batch() -> tuple[torch.Tensor, torch.Tensor]:
+                b = source([num_codewords, LDPC_INFO_BITS])
+                return b, mapper(encoder(b))
+
         else:
             coderate = 1.0
             demapper = Demapper("app", "qam", k, hard_out=True, device=device)
-            bits = source([1, request.bit_count])
-            symbols = mapper(bits)
-            actual_bit_count = int(bits.numel())
+
+            def _make_batch() -> tuple[torch.Tensor, torch.Tensor]:
+                b = source([1, request.bit_count])
+                return b, mapper(b)
+
+        def _transmit_and_decode(
+            symbols: torch.Tensor, no: torch.Tensor
+        ) -> torch.Tensor:
+            if is_rayleigh:
+                # Complex circular Gaussian flat fading: E[|h|^2] = 1
+                real = torch.randn(symbols.shape, device=device, dtype=symbols.real.dtype)
+                imag = torch.randn(symbols.shape, device=device, dtype=symbols.real.dtype)
+                h = torch.complex(real, imag) / (2.0**0.5)
+                faded = h * symbols
+                received = awgn(faded, no)
+                # Perfect CSI zero-forcing equalization + effective per-symbol noise variance
+                h_power = torch.clamp(h.real.square() + h.imag.square(), min=1e-12)
+                equalized = received / h
+                no_eff = no / h_power
+            else:
+                equalized = awgn(symbols, no)
+                no_eff = no
+
+            if is_ldpc:
+                llrs = demapper(equalized, no_eff)
+                return decoder(llrs)
+            return demapper(equalized, no_eff)
+
+        # In fixed-bit mode, reuse one source/symbol batch across Eb/N0 points
+        # (preserves exact reproducibility with earlier uncoded AWGN baselines).
+        fixed_batch = _make_batch() if request.target_errors is None else None
 
         points: list[SweepPoint] = []
         warnings: list[str] = []
 
         for ebno_db in request.ebno_points():
             no = ebnodb2no(ebno_db, k, coderate, device=device)
-            received = channel(symbols, no)
-            if is_ldpc:
-                llrs = demapper(received, no)
-                decoded = decoder(llrs)
-            else:
-                decoded = demapper(received, no)
+            total_bits = 0
+            total_errors = 0
 
-            errors = int((bits != decoded).sum().item())
-            observed = errors / actual_bit_count
-            # Reference curve is always the uncoded AWGN analytical BER.
-            theory = theoretical_ber(request.modulation, ebno_db)
-            sigma = binomial_std(theory, actual_bit_count)
-            warning = _error_warning(errors, ebno_db)
+            if fixed_batch is not None:
+                bits, symbols = fixed_batch
+                decoded = _transmit_and_decode(symbols, no)
+                total_bits = int(bits.numel())
+                total_errors = int((bits != decoded).sum().item())
+            else:
+                assert request.target_errors is not None
+                while total_errors < request.target_errors and total_bits < max_bits_cap:
+                    bits, symbols = _make_batch()
+                    decoded = _transmit_and_decode(symbols, no)
+                    total_bits += int(bits.numel())
+                    total_errors += int((bits != decoded).sum().item())
+
+            observed = total_errors / total_bits
+            # Reference curve is always the uncoded analytical BER for the chosen channel.
+            theory = theoretical_ber(request.modulation, ebno_db, channel=request.channel)
+            sigma = binomial_std(theory, total_bits)
+            warning = _error_warning(total_errors, ebno_db)
             if warning:
                 warnings.append(warning)
 
             points.append(
                 SweepPoint(
                     ebno_db=ebno_db,
-                    bit_count=actual_bit_count,
-                    error_count=errors,
+                    bit_count=total_bits,
+                    error_count=total_errors,
                     observed_ber=observed,
                     theoretical_ber=theory,
                     theoretical_sigma=sigma,
@@ -149,7 +200,7 @@ def run_simulation(request: SimulationRequest) -> SimulationRun:
         label=request.label,
         coding=request.coding,
         coderate=coderate,
-        channel="awgn",
+        channel=request.channel,
         device=device,
         request=request,
         points=points,
