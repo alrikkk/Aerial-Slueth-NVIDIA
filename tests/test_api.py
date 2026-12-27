@@ -74,6 +74,11 @@ def test_api_health_and_round_trip(tmp_path: Path) -> None:
     missing = client.get("/api/simulations/missing-id")
     assert missing.status_code == 404
 
+    deleted = client.delete("/api/simulations/fake-run-123")
+    assert deleted.status_code == 204
+    assert client.get("/api/simulations/fake-run-123").status_code == 404
+    assert client.delete("/api/simulations/fake-run-123").status_code == 404
+
 
 def test_api_rejects_invalid_inputs(tmp_path: Path) -> None:
     app = create_app(db_path=tmp_path / "api.db", runner=_fake_runner)
