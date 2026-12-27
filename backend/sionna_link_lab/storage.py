@@ -104,3 +104,8 @@ class RunStore:
                 (clamped,),
             ).fetchall()
         return [SimulationSummary.model_validate(dict(row)) for row in rows]
+
+    def delete(self, run_id: str) -> bool:
+        with self._connect() as conn:
+            cur = conn.execute("DELETE FROM simulation_runs WHERE id = ?", (run_id,))
+        return cur.rowcount > 0
