@@ -19,10 +19,23 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--modulation", choices=["qpsk", "16qam"], default="qpsk")
     parser.add_argument("--coding", choices=["uncoded", "ldpc"], default="uncoded")
+    parser.add_argument("--channel", choices=["awgn", "rayleigh"], default="awgn")
     parser.add_argument("--start", type=float, default=0.0, help="Start Eb/N0 (dB)")
     parser.add_argument("--stop", type=float, default=8.0, help="Stop Eb/N0 (dB)")
     parser.add_argument("--step", type=float, default=2.0, help="Step Eb/N0 (dB)")
-    parser.add_argument("--bits", type=int, default=100_000, help="Info bits per Eb/N0 point")
+    parser.add_argument("--bits", type=int, default=100_000, help="Info bits per batch / point")
+    parser.add_argument(
+        "--target-errors",
+        type=int,
+        default=None,
+        help="Optional adaptive mode: stop each point once this many errors are observed",
+    )
+    parser.add_argument(
+        "--max-bits",
+        type=int,
+        default=None,
+        help="Optional max bits per point in adaptive mode (up to 5,000,000)",
+    )
     parser.add_argument("--seed", type=int, default=42, help="Random seed")
     parser.add_argument("--label", type=str, default=None, help="Optional run label")
     parser.add_argument("--db", type=Path, default=DEFAULT_DB_PATH, help="SQLite database path")
@@ -37,10 +50,13 @@ def main(argv: list[str] | None = None) -> int:
     request = SimulationRequest(
         modulation=args.modulation,
         coding=args.coding,
+        channel=args.channel,
         ebno_db_start=args.start,
         ebno_db_stop=args.stop,
         ebno_db_step=args.step,
         bit_count=args.bits,
+        target_errors=args.target_errors,
+        max_bits=args.max_bits,
         seed=args.seed,
         label=args.label,
     )
@@ -55,16 +71,17 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     coding_tag = "LDPC r=1/2" if run.coding == "ldpc" else "uncoded"
+    channel_tag = run.channel.upper()
     print(
-        f"Run {run.id} | {request.modulation.upper()} {coding_tag}/AWGN | "
-        f"bits={request.bit_count:,} | seed={request.seed} | {run.runtime_seconds:.3f}s"
+        f"Run {run.id} | {request.modulation.upper()} {coding_tag}/{channel_tag} | "
+        f"batch={request.bit_count:,} | seed={request.seed} | {run.runtime_seconds:.3f}s"
     )
     theory_col = "Uncoded Thry" if run.coding == "ldpc" else "Theory BER"
-    print(f"{'Eb/N0 (dB)':>10} {'Errors':>10} {'Observed BER':>14} {theory_col:>14} {'Note'}")
+    print(f"{'Eb/N0 (dB)':>10} {'Bits':>10} {'Errors':>10} {'Observed BER':>14} {theory_col:>14} {'Note'}")
     for pt in run.points:
         note = "low errors" if pt.low_error_warning else ""
         print(
-            f"{pt.ebno_db:>10.2f} {pt.error_count:>10,} "
+            f"{pt.ebno_db:>10.2f} {pt.bit_count:>10,} {pt.error_count:>10,} "
             f"{pt.observed_ber:>14.6f} {pt.theoretical_ber:>14.6f} {note}"
         )
     if not args.no_save:
