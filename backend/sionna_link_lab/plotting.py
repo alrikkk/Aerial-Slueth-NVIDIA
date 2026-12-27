@@ -28,6 +28,7 @@ def save_ber_plot(run: SimulationRun, output_path: str | Path) -> Path:
     warn_y = [p.observed_ber for p in run.points if p.low_error_warning and p.observed_ber > 0]
 
     coding_label = "5G LDPC (r=1/2)" if run.coding == "ldpc" else "uncoded"
+    channel_label = "Rayleigh" if run.channel == "rayleigh" else "AWGN"
     mod_label = run.request.modulation.upper()
 
     fig, ax = plt.subplots(figsize=(8, 4.8), dpi=150)
@@ -84,7 +85,7 @@ def save_ber_plot(run: SimulationRun, output_path: str | Path) -> Path:
     ax.set_xlabel("Eb/N0 (dB)")
     ax.set_ylabel("Bit-Error Rate (log scale)")
     ax.set_title(
-        f"{mod_label} ({coding_label}, AWGN) — {run.request.bit_count:,} bits/pt, seed {run.request.seed}"
+        f"{mod_label} ({coding_label}, {channel_label}) — seed {run.request.seed}"
     )
     ax.grid(True, which="major", linestyle=":", alpha=0.6)
     ax.legend(loc="best", frameon=True)
