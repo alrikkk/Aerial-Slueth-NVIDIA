@@ -80,7 +80,21 @@
 
             <div class="grid-2">
               <label>
-                Bits / point
+                Channel
+                <select name="channel" id="channel">
+                  <option value="awgn">AWGN</option>
+                  <option value="rayleigh">Rayleigh fading</option>
+                </select>
+              </label>
+              <label>
+                Target errors (opt.)
+                <input name="target_errors" id="target-errors" type="number" step="10" min="1" max="10000" placeholder="e.g. 100" />
+              </label>
+            </div>
+
+            <div class="grid-2">
+              <label>
+                Bits / batch
                 <input name="bit_count" id="bit-count" type="number" step="1000" min="1000" max="1000000" value="100000" required />
               </label>
               <label>
@@ -170,11 +184,11 @@
 
         <footer class="limitations">
           <p>
-            * Reference curves show the analytical <em>uncoded</em> AWGN BER for both uncoded and 5G LDPC (r=1/2, k=500, n=1000) runs.
+            * Reference curves show the analytical <em>uncoded</em> BER for the selected channel (AWGN or Rayleigh flat fading with perfect CSI).
           </p>
           <p>
-            Assumptions: Gray-mapped QPSK/16-QAM over ideal AWGN simulated on CPU with Sionna PHY.
-            No fading, MIMO, synchronization errors, or real cellular stack. Points with fewer than 100 bit errors have high relative variance.
+            Assumptions: Gray-mapped QPSK/16-QAM simulated on CPU with Sionna PHY.
+            No multipath/MIMO, synchronization errors, or real cellular stack. Points with fewer than 100 bit errors have high relative variance.
           </p>
         </footer>
       </section>
