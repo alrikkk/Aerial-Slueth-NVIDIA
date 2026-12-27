@@ -11,6 +11,7 @@ from sionna_link_lab.theory import bits_per_symbol
 
 Modulation = Literal["qpsk", "16qam"]
 Coding = Literal["uncoded", "ldpc"]
+Channel = Literal["awgn", "rayleigh"]
 
 LDPC_INFO_BITS = 500
 LDPC_CODE_BITS = 1_000
@@ -23,11 +24,12 @@ MAX_STEP_DB = 10.0
 MAX_SWEEP_POINTS = 41
 MIN_BIT_COUNT = 1_000
 MAX_BIT_COUNT = 1_000_000
+MAX_ADAPTIVE_BITS = 5_000_000
 MIN_RELIABLE_ERRORS = 100
 
 
 class SimulationRequest(BaseModel):
-    """Validated parameters for an AWGN link sweep."""
+    """Validated parameters for a link sweep."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -38,6 +40,25 @@ class SimulationRequest(BaseModel):
     coding: Coding = Field(
         default="uncoded",
         description="Channel coding: uncoded (rate 1.0) or 5G LDPC (rate 1/2).",
+    )
+    channel: Channel = Field(
+        default="awgn",
+        description="Channel model: awgn or rayleigh (flat fading with perfect CSI).",
+    )
+    target_errors: int | None = Field(
+        default=None,
+        ge=1,
+        le=10_000,
+        description=(
+            "Optional adaptive stopping target: keep sending batches of bit_count "
+            "until at least target_errors bit errors are observed or max_bits is reached."
+        ),
+    )
+    max_bits: int | None = Field(
+        default=None,
+        ge=MIN_BIT_COUNT,
+        le=MAX_ADAPTIVE_BITS,
+        description="Upper bound on transmitted bits per Eb/N0 point in adaptive mode.",
     )
     ebno_db_start: float = Field(
         default=0.0,
@@ -97,6 +118,11 @@ class SimulationRequest(BaseModel):
             raise ValueError(
                 f"bit_count ({self.bit_count}) must be a multiple of {k} for {self.modulation}."
             )
+        if self.target_errors is not None and self.max_bits is not None:
+            if self.max_bits < self.bit_count:
+                raise ValueError(
+                    f"max_bits ({self.max_bits}) must be >= bit_count ({self.bit_count})."
+                )
         return self
 
     def ebno_points(self) -> list[float]:
@@ -132,7 +158,7 @@ class SimulationRun(BaseModel):
     label: str | None = None
     coding: Coding = "uncoded"
     coderate: float = 1.0
-    channel: Literal["awgn"] = "awgn"
+    channel: Channel = "awgn"
     device: str = "cpu"
     request: SimulationRequest
     points: list[SweepPoint]
@@ -149,7 +175,7 @@ class SimulationSummary(BaseModel):
     label: str | None = None
     modulation: Modulation
     coding: Coding = "uncoded"
-    channel: Literal["awgn"] = "awgn"
+    channel: Channel = "awgn"
     ebno_db_start: float
     ebno_db_stop: float
     ebno_db_step: float
