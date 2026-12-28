@@ -4,7 +4,7 @@ title: "Sionna Link Lab"
 type: software
 authors:
   - alias: "alrikkk"
-repository-code: "https://github.com/alrikkk/Aerial-Slueth-NVIDIA"
+repository-code: "https://github.com/alrikkk/sionna-link-lab-NVIDIA"
 license: "Apache-2.0"
 version: "0.1.0"
 date-released: "2026-12-28"

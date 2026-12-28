@@ -18,7 +18,7 @@ dependencies = [
 ]
 
 [project.urls]
-Repository = "https://github.com/alrikkk/Aerial-Slueth-NVIDIA"
+Repository = "https://github.com/alrikkk/sionna-link-lab-NVIDIA"
 
 [project.optional-dependencies]
 dev = [
