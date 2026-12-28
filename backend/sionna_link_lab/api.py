@@ -112,7 +112,7 @@ def create_app(
         CORSMiddleware,
         allow_origins=resolved_origins,
         allow_credentials=True,
-        allow_methods=["GET", "POST"],
+        allow_methods=["GET", "POST", "DELETE"],
         allow_headers=["Content-Type", "X-API-Key"],
     )
 
@@ -164,6 +164,18 @@ def create_app(
         if run is None:
             raise HTTPException(status_code=404, detail=f"Simulation run '{run_id}' not found.")
         return run
+
+    @app.delete(
+        "/api/simulations/{run_id}",
+        status_code=204,
+        dependencies=[Depends(require_api_key)],
+    )
+    def delete_simulation(
+        run_id: str,
+        run_store: RunStore = Depends(get_store),
+    ) -> None:
+        if not run_store.delete(run_id):
+            raise HTTPException(status_code=404, detail=f"Simulation run '{run_id}' not found.")
 
     @app.post("/api/experiments/ofdm", dependencies=[Depends(require_api_key)])
     def run_ofdm_experiment(request: OfdmRequest) -> dict[str, object]:
