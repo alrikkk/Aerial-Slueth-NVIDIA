@@ -1,3 +1,5 @@
+# Copyright 2026 alrikkk
+# SPDX-License-Identifier: Apache-2.0
 """Command-line runner for Sionna Link Lab sweeps."""
 
 from __future__ import annotations

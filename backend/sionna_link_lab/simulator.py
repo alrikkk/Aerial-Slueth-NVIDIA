@@ -1,3 +1,5 @@
+# Copyright 2026 alrikkk
+# SPDX-License-Identifier: Apache-2.0
 """Reproducible Sionna PHY AWGN link simulation runner (CPU)."""
 
 from __future__ import annotations

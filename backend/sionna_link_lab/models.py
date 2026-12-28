@@ -1,3 +1,5 @@
+# Copyright 2026 alrikkk
+# SPDX-License-Identifier: Apache-2.0
 """Pydantic schemas and input bounds for Sionna Link Lab."""
 
 from __future__ import annotations

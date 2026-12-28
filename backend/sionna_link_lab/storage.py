@@ -1,3 +1,5 @@
+# Copyright 2026 alrikkk
+# SPDX-License-Identifier: Apache-2.0
 """SQLite persistence for reproducible simulation runs."""
 
 from __future__ import annotations

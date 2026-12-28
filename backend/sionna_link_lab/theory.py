@@ -1,3 +1,5 @@
+# Copyright 2026 alrikkk
+# SPDX-License-Identifier: Apache-2.0
 """Theoretical uncoded BER formulas for AWGN channels."""
 
 from __future__ import annotations

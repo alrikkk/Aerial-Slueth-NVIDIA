@@ -1,3 +1,5 @@
+# Copyright 2026 alrikkk
+# SPDX-License-Identifier: Apache-2.0
 """Static Matplotlib BER plot export for CLI runs."""
 
 from __future__ import annotations

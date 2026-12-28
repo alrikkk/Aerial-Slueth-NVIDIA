@@ -1,3 +1,6 @@
+// Copyright 2026 alrikkk
+// SPDX-License-Identifier: Apache-2.0
+
 const SVG_NS = "http://www.w3.org/2000/svg";
 const THEME_KEY = "sionna-link-lab-theme";
 

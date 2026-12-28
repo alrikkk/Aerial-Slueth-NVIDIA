@@ -1,3 +1,5 @@
+# Copyright 2026 alrikkk
+# SPDX-License-Identifier: Apache-2.0
 """Environment-backed runtime settings for Sionna Link Lab.
 
 All knobs can be overridden via environment variables so deployments do not
