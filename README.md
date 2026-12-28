@@ -2,7 +2,7 @@
 
 > Local, reproducible 5G/6G physical-layer (PHY) link simulation lab built on NVIDIA Sionna, FastAPI, SQLite, and a zero-dependency Node.js dashboard — with an isolated CUDA/NVIDIA GPU runner for Windows and Linux.
 
-[![CI](https://github.com/alrikkk/Aerial-Slueth-NVIDIA/actions/workflows/ci.yml/badge.svg?branch=alternate_windows)](https://github.com/alrikkk/Aerial-Slueth-NVIDIA/actions/workflows/ci.yml)
+[![CI](https://github.com/alrikkk/sionna-link-lab-NVIDIA/actions/workflows/ci.yml/badge.svg?branch=alternate_windows)](https://github.com/alrikkk/sionna-link-lab-NVIDIA/actions/workflows/ci.yml)
 ![License](https://img.shields.io/badge/license-Apache--2.0-blue)
 ![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12-3776ab)
 ![Sionna](https://img.shields.io/badge/sionna--no--rt-2.2.1-76b900)

@@ -5,7 +5,7 @@ Guidelines for coding agents and contributors working in this repository.
 ## Project Origin & Attribution (Apache-2.0)
 
 This repository is **Sionna Link Lab**, originally created by `alrikkk` at
-https://github.com/alrikkk/Aerial-Slueth-NVIDIA under the **Apache License 2.0**.
+https://github.com/alrikkk/sionna-link-lab-NVIDIA under the **Apache License 2.0**.
 
 When modifying or redistributing code from this repository:
 
