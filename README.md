@@ -1,6 +1,6 @@
 # Sionna Link Lab
 
-A small local web app and CLI for running reproducible wireless-link BER simulations on CPU using [Sionna PHY](https://nvlabs.github.io/sionna/). Pick a modulation (`qpsk` or `16qam`), coding (`uncoded` or 5G `ldpc` rate 1/2), channel (`awgn` or `rayleigh` flat fading), an `Eb/N0` range in dB, a bit count (with optional adaptive `target_errors`), and a random seed. Each run is saved to SQLite with its parameters and package versions so it can be reopened and reproduced later.
+A small local web app and CLI for running reproducible wireless-link BER simulations on CPU using [Sionna PHY](https://nvlabs.github.io/sionna/). Pick a modulation (`qpsk`, `16qam`, or `64qam`), coding (`uncoded` or 5G `ldpc` rate 1/2), channel (`awgn` or `rayleigh` flat fading), an `Eb/N0` range in dB, a bit count (with optional adaptive `target_errors`), and a random seed. Each run is saved to SQLite with its parameters and package versions so it can be reopened and reproduced later.
 
 This repo started from a hardware feasibility check for the NVIDIA 6G Developer Program on an Apple M5 Mac. The full platform breakdown, forum notes, and GPU/AODT requirements are kept in [aerial-verdict.md](aerial-verdict.md). For CUDA/NVIDIA GPU hosts, the separate `alternate_windows` branch adds an isolated `gpu_runner.py` module and setup guide.
 
@@ -81,7 +81,7 @@ Use `--no-save` to skip writing to SQLite, or `--json` for raw JSON output.
 
 Input bounds in `models.py`:
 
-- `modulation`: `qpsk` or `16qam`
+- `modulation`: `qpsk`, `16qam`, or `64qam`
 - `coding`: `uncoded` or `ldpc` (5G LDPC, `k=500`, `n=1000`, rate `1/2`)
 - `channel`: `awgn` or `rayleigh` (flat fading with perfect CSI equalization)
 - `ebno_db_start` / `ebno_db_stop`: `-10` to `30` dB (max 41 sweep points, step `0.1` to `10`)
