@@ -4,12 +4,14 @@
 
 from __future__ import annotations
 
+from dataclasses import asdict
 import os
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel, ConfigDict, Field
 
 from sionna_link_lab import __author__, __license__, __source__, __version__
 from sionna_link_lab.config import (
@@ -18,11 +20,68 @@ from sionna_link_lab.config import (
     DEFAULT_DB_PATH,
     verify_api_key,
 )
-from sionna_link_lab.models import SimulationRequest, SimulationRun, SimulationSummary
+from sionna_link_lab.impairments import compare_impairments
+from sionna_link_lab.models import (
+    Modulation,
+    SimulationRequest,
+    SimulationRun,
+    SimulationSummary,
+)
+from sionna_link_lab.neural_demapper import benchmark_neural_demapper
+from sionna_link_lab.ofdm import TdlModel, run_ofdm_tdl_sweep
 from sionna_link_lab.simulator import run_simulation
 from sionna_link_lab.storage import RunStore
 
 RunnerFn = Callable[[SimulationRequest], SimulationRun]
+
+
+class OfdmRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    modulation: Modulation = "qpsk"
+    tdl_model: TdlModel = "A"
+    ebno_db_start: float = Field(default=0.0, ge=-10.0, le=30.0)
+    ebno_db_stop: float = Field(default=12.0, ge=-10.0, le=30.0)
+    ebno_db_step: float = Field(default=3.0, ge=0.5, le=10.0)
+    batch_size: int = Field(default=16, ge=4, le=128)
+    delay_spread_ns: float = Field(default=100.0, ge=10.0, le=1000.0)
+    perfect_csi: bool = True
+    seed: int = Field(default=42, ge=0, le=2**32 - 1)
+
+
+class NeuralDemapperRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    modulation: Modulation = "qpsk"
+    ebno_db_start: float = Field(default=0.0, ge=-10.0, le=20.0)
+    ebno_db_stop: float = Field(default=8.0, ge=-10.0, le=20.0)
+    ebno_db_step: float = Field(default=2.0, ge=0.5, le=10.0)
+    train_steps: int = Field(default=150, ge=20, le=500)
+    eval_bits: int = Field(default=60_000, ge=6_000, le=240_000)
+    seed: int = Field(default=42, ge=0, le=2**32 - 1)
+
+
+class ImpairmentsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    modulation: Modulation = "16qam"
+    ebno_db_start: float = Field(default=0.0, ge=-10.0, le=24.0)
+    ebno_db_stop: float = Field(default=12.0, ge=-10.0, le=24.0)
+    ebno_db_step: float = Field(default=2.0, ge=0.5, le=10.0)
+    bit_count: int = Field(default=60_000, ge=6_000, le=300_000)
+    phase_noise_std_rad: float = Field(default=0.1, ge=0.0, le=0.5)
+    adc_bits: int | None = Field(default=4, ge=1, le=12)
+    seed: int = Field(default=42, ge=0, le=2**32 - 1)
+
+
+def _sweep_values(start: float, stop: float, step: float) -> list[float]:
+    if stop < start:
+        raise HTTPException(status_code=422, detail="ebno_db_stop must be >= ebno_db_start.")
+    count = int(round((stop - start) / step)) + 1 if stop > start else 1
+    if count > 25:
+        raise HTTPException(status_code=422, detail="Experiment sweep limited to 25 Eb/N0 points.")
+    vals = [round(start + i * step, 4) for i in range(count)]
+    return [v for v in vals if v <= stop + 1e-9] or [round(start, 4)]
 
 
 def create_app(
@@ -125,6 +184,57 @@ def create_app(
     ) -> None:
         if not run_store.delete(run_id):
             raise HTTPException(status_code=404, detail=f"Simulation run '{run_id}' not found.")
+
+    @app.post("/api/experiments/ofdm", dependencies=[Depends(require_api_key)])
+    def run_ofdm_experiment(request: OfdmRequest) -> dict[str, object]:
+        ebnos = _sweep_values(request.ebno_db_start, request.ebno_db_stop, request.ebno_db_step)
+        res = run_ofdm_tdl_sweep(
+            modulation=request.modulation,
+            tdl_model=request.tdl_model,
+            ebno_db_values=ebnos,
+            batch_size=request.batch_size,
+            delay_spread_ns=request.delay_spread_ns,
+            perfect_csi=request.perfect_csi,
+            seed=request.seed,
+        )
+        return asdict(res)
+
+    @app.post("/api/experiments/neural-demapper", dependencies=[Depends(require_api_key)])
+    def run_neural_demapper_experiment(request: NeuralDemapperRequest) -> dict[str, object]:
+        ebnos = _sweep_values(request.ebno_db_start, request.ebno_db_stop, request.ebno_db_step)
+        try:
+            res = benchmark_neural_demapper(
+                modulation=request.modulation,
+                ebno_db_values=ebnos,
+                train_steps=request.train_steps,
+                eval_bits=request.eval_bits,
+                seed=request.seed,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return asdict(res)
+
+    @app.post("/api/experiments/impairments", dependencies=[Depends(require_api_key)])
+    def run_impairments_experiment(request: ImpairmentsRequest) -> dict[str, object]:
+        ebnos = _sweep_values(request.ebno_db_start, request.ebno_db_stop, request.ebno_db_step)
+        try:
+            pts = compare_impairments(
+                modulation=request.modulation,
+                ebno_db_values=ebnos,
+                bit_count=request.bit_count,
+                phase_noise_std_rad=request.phase_noise_std_rad,
+                adc_bits=request.adc_bits,
+                seed=request.seed,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return {
+            "modulation": request.modulation,
+            "phase_noise_std_rad": request.phase_noise_std_rad,
+            "adc_bits": request.adc_bits,
+            "seed": request.seed,
+            "points": [asdict(p) for p in pts],
+        }
 
     return app
 
