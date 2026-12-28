@@ -9,6 +9,7 @@ import math
 MODULATION_BITS_PER_SYMBOL: dict[str, int] = {
     "qpsk": 2,
     "16qam": 4,
+    "64qam": 6,
 }
 
 
@@ -53,6 +54,18 @@ def theoretical_ber(modulation: str, ebno_db: float, channel: str = "awgn") -> f
                 - math.erfc(5.0 * alpha)
             ) / 8.0
 
+        if key == "64qam":
+            # Exact BER for Gray-coded square 64-QAM in AWGN:
+            # alpha = sqrt((1/7) * Eb/N0)
+            alpha = math.sqrt(ebno_linear / 7.0)
+            return (
+                7.0 * math.erfc(alpha)
+                + 6.0 * math.erfc(3.0 * alpha)
+                - math.erfc(5.0 * alpha)
+                + math.erfc(9.0 * alpha)
+                - math.erfc(13.0 * alpha)
+            ) / 24.0
+
     elif ch == "rayleigh":
         def _rayleigh_erfc_avg(scale: float) -> float:
             # E[erfc(sqrt(scale * gamma))] = 1 - sqrt((scale * g) / (1 + scale * g))
@@ -69,6 +82,16 @@ def theoretical_ber(modulation: str, ebno_db: float, channel: str = "awgn") -> f
                 + 2.0 * _rayleigh_erfc_avg(3.6)
                 - _rayleigh_erfc_avg(10.0)
             ) / 8.0
+
+        if key == "64qam":
+            # Exact expectation of the Gray-coded 64-QAM AWGN BER over Rayleigh fading.
+            return (
+                7.0 * _rayleigh_erfc_avg(1.0 / 7.0)
+                + 6.0 * _rayleigh_erfc_avg(9.0 / 7.0)
+                - _rayleigh_erfc_avg(25.0 / 7.0)
+                + _rayleigh_erfc_avg(81.0 / 7.0)
+                - _rayleigh_erfc_avg(169.0 / 7.0)
+            ) / 24.0
     else:
         raise ValueError(f"Unsupported channel '{channel}'. Supported: awgn, rayleigh.")
 
