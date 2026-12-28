@@ -45,7 +45,14 @@
       <aside class="sidebar">
         <section class="card">
           <h2>Parameters</h2>
-          <form id="sim-form">
+          <div class="mode-tabs" role="tablist" aria-label="Experiment mode">
+            <button type="button" class="mode-tab active" data-mode="link" role="tab">Link</button>
+            <button type="button" class="mode-tab" data-mode="ofdm" role="tab">OFDM</button>
+            <button type="button" class="mode-tab" data-mode="neural" role="tab">Neural</button>
+            <button type="button" class="mode-tab" data-mode="impairments" role="tab">RF</button>
+          </div>
+
+          <form id="sim-form" class="mode-panel" data-panel="link">
             <div class="grid-2">
               <label>
                 Modulation
@@ -115,13 +122,106 @@
               <button type="button" id="compare-ldpc-btn" class="btn-secondary">Compare LDPC vs Uncoded</button>
             </div>
           </form>
+
+          <form id="ofdm-form" class="mode-panel" data-panel="ofdm" hidden>
+            <div class="grid-2">
+              <label>
+                Modulation
+                <select name="modulation">
+                  <option value="qpsk">QPSK</option>
+                  <option value="16qam">16-QAM</option>
+                  <option value="64qam">64-QAM</option>
+                </select>
+              </label>
+              <label>
+                3GPP TDL
+                <select name="tdl_model">
+                  <option value="A">TDL-A (NLOS)</option>
+                  <option value="B">TDL-B (NLOS)</option>
+                  <option value="C">TDL-C (NLOS)</option>
+                </select>
+              </label>
+            </div>
+            <div class="grid-3">
+              <label>Start (dB)<input name="ebno_db_start" type="number" step="0.5" min="-10" max="30" value="0" required /></label>
+              <label>Stop (dB)<input name="ebno_db_stop" type="number" step="0.5" min="-10" max="30" value="12" required /></label>
+              <label>Step (dB)<input name="ebno_db_step" type="number" step="0.5" min="0.5" max="10" value="3" required /></label>
+            </div>
+            <div class="grid-2">
+              <label>Batch slots<input name="batch_size" type="number" min="4" max="128" value="16" required /></label>
+              <label>Delay (ns)<input name="delay_spread_ns" type="number" min="10" max="1000" value="100" required /></label>
+            </div>
+            <div class="grid-2">
+              <label>
+                CSI
+                <select name="perfect_csi">
+                  <option value="true">Perfect CSI</option>
+                  <option value="false">LS estimator</option>
+                </select>
+              </label>
+              <label>Seed<input name="seed" type="number" min="0" max="4294967295" value="42" required /></label>
+            </div>
+            <button type="submit" class="btn-primary">Run OFDM + TDL</button>
+          </form>
+
+          <form id="neural-form" class="mode-panel" data-panel="neural" hidden>
+            <div class="grid-2">
+              <label>
+                Modulation
+                <select name="modulation">
+                  <option value="qpsk">QPSK</option>
+                  <option value="16qam">16-QAM</option>
+                  <option value="64qam">64-QAM</option>
+                </select>
+              </label>
+              <label>Train steps<input name="train_steps" type="number" min="20" max="500" value="150" required /></label>
+            </div>
+            <div class="grid-3">
+              <label>Start (dB)<input name="ebno_db_start" type="number" step="0.5" min="-10" max="20" value="0" required /></label>
+              <label>Stop (dB)<input name="ebno_db_stop" type="number" step="0.5" min="-10" max="20" value="8" required /></label>
+              <label>Step (dB)<input name="ebno_db_step" type="number" step="0.5" min="0.5" max="10" value="2" required /></label>
+            </div>
+            <div class="grid-2">
+              <label>Eval bits<input name="eval_bits" type="number" step="6000" min="6000" max="240000" value="60000" required /></label>
+              <label>Seed<input name="seed" type="number" min="0" max="4294967295" value="42" required /></label>
+            </div>
+            <button type="submit" class="btn-primary">Benchmark Neural Demapper</button>
+          </form>
+
+          <form id="impairments-form" class="mode-panel" data-panel="impairments" hidden>
+            <div class="grid-2">
+              <label>
+                Modulation
+                <select name="modulation">
+                  <option value="qpsk">QPSK</option>
+                  <option value="16qam" selected>16-QAM</option>
+                  <option value="64qam">64-QAM</option>
+                </select>
+              </label>
+              <label>Bits / point<input name="bit_count" type="number" step="6000" min="6000" max="300000" value="60000" required /></label>
+            </div>
+            <div class="grid-3">
+              <label>Start (dB)<input name="ebno_db_start" type="number" step="0.5" min="-10" max="24" value="0" required /></label>
+              <label>Stop (dB)<input name="ebno_db_stop" type="number" step="0.5" min="-10" max="24" value="12" required /></label>
+              <label>Step (dB)<input name="ebno_db_step" type="number" step="0.5" min="0.5" max="10" value="2" required /></label>
+            </div>
+            <div class="grid-2">
+              <label>Phase noise (rad)<input name="phase_noise_std_rad" type="number" step="0.02" min="0" max="0.5" value="0.1" required /></label>
+              <label>ADC bits (opt.)<input name="adc_bits" type="number" min="1" max="12" value="4" placeholder="none" /></label>
+            </div>
+            <label>Seed<input name="seed" type="number" min="0" max="4294967295" value="42" required /></label>
+            <button type="submit" class="btn-primary">Compare RF Impairments</button>
+          </form>
           <p id="form-error" class="error-text" hidden></p>
         </section>
 
         <section class="card">
           <div class="card-header">
             <h2>Saved Runs</h2>
-            <button type="button" id="refresh-runs-btn" class="btn-ghost">Refresh</button>
+            <div class="runs-header-actions">
+              <button type="button" id="overlay-runs-btn" class="btn-ghost" disabled>Overlay (0)</button>
+              <button type="button" id="refresh-runs-btn" class="btn-ghost">Refresh</button>
+            </div>
           </div>
           <div id="runs-list" class="runs-list">
             <p class="muted">No saved runs yet.</p>
