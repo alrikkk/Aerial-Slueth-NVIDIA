@@ -333,6 +333,52 @@ button:disabled {
   text-align: center;
 }
 
+.mode-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+  margin-bottom: 12px;
+  padding: 3px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.mode-tab {
+  padding: 6px 4px;
+  font-size: 0.76rem;
+  font-weight: 500;
+  color: var(--muted);
+  background: transparent;
+  border: none;
+  border-radius: 6px;
+}
+
+.mode-tab.active {
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+}
+
+.runs-header-actions {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.run-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.run-check {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  flex: 0 0 auto;
+  cursor: pointer;
+}
+
 .runs-list {
   display: flex;
   flex-direction: column;
