@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [master, alternate_windows]
+    branches: [alternate_macos, alternate_windows]
   pull_request:
-    branches: [master, alternate_windows]
+    branches: [alternate_macos, alternate_windows]
 
 jobs:
   backend-tests:
