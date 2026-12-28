@@ -4,11 +4,15 @@ A small local web app and CLI for running reproducible wireless-link BER simulat
 
 This repo started from a hardware feasibility check for the NVIDIA 6G Developer Program on an Apple M5 Mac. The full platform breakdown, forum notes, and GPU/AODT requirements are kept in [aerial-verdict.md](aerial-verdict.md). For CUDA/NVIDIA GPU hosts, the separate `alternate_windows` branch adds an isolated `gpu_runner.py` module and setup guide.
 
+![Sionna Link Lab AWGN BER Comparison](docs/ber_comparison.png)
+
 ## What is in here
 
-- `backend/sionna_link_lab/` — FastAPI backend, Sionna PHY CPU simulator (AWGN & Rayleigh flat fading, adaptive target-error batching), exact analytical BER formulas, Pydantic validation, lazy SQLite store, Matplotlib PNG export, and CLI.
+- `backend/sionna_link_lab/` — FastAPI backend, Sionna PHY CPU simulator (AWGN & Rayleigh flat fading, adaptive target-error batching), OFDM + 3GPP TDL-A/B/C (`ofdm.py`), PyTorch neural LLR demapper benchmark (`neural_demapper.py`), phase-noise & ADC quantization helpers (`impairments.py`), exact analytical BER formulas, Pydantic validation, lazy SQLite store, Matplotlib PNG export, and CLI.
 - `frontend/` — zero-dependency Node.js static server + reverse proxy (`server.js`) and browser dashboard (`public/`) with an interactive log-scale SVG chart (zoom/pan, hover tooltips, low-error warnings, saved runs, light/dark mode).
-- `tests/` — `pytest` suite covering theory checks, input bounds, SQLite storage, API endpoints, SHA-256 API key enforcement, `.env` loading, plot export, concurrency determinism, and real Sionna simulations (LDPC coding gain, Rayleigh fading, adaptive sampling).
+- `experiments/` — optional standalone Sionna RT CPU/LLVM smoke test (`sionna_rt_llvm_demo.py`) kept separate from the lightweight `sionna-no-rt` install.
+- `notebooks/` — Google Colab T4 notebook (`sionna_link_lab_colab.ipynb`) to run `alternate_windows` on a CUDA GPU.
+- `tests/` — `pytest` suite covering theory checks, input bounds, SQLite storage, API endpoints, SHA-256 API key enforcement, `.env` loading, plot export, concurrency determinism, OFDM/TDL, neural demapper, RF impairments, and real Sionna simulations (LDPC coding gain, Rayleigh fading, 64-QAM, adaptive sampling).
 
 ## Setup
 
