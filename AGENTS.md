@@ -20,9 +20,9 @@ When modifying or redistributing code from this repository:
 
 ## Repository Conventions
 
-- Backend: Python 3.12 (`backend/sionna_link_lab/`), FastAPI, Pydantic v2, Sionna PHY (CPU on `alternate_macos`).
+- Backend: Python 3.11/3.12 (`backend/sionna_link_lab/`), FastAPI, Pydantic v2, Sionna PHY (CUDA via `gpu_runner.py` with CPU fallback on `alternate_windows`).
 - Frontend: zero-dependency Node.js proxy (`frontend/server.js`) and static browser dashboard (`frontend/public/`).
-- Verification: run `.venv/bin/pytest -v` and `node --check frontend/server.js frontend/public/app.js` before committing.
+- Verification: run `.venv\Scripts\pytest -v` (or `.venv/bin/pytest -v`) and `node --check frontend/server.js frontend/public/app.js` before committing.
 - Do not commit `.env` files or secrets; document new env vars in `.env.example`.
 
 ## Safe Areas vs. Do Not Break
