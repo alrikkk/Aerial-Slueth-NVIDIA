@@ -1,3 +1,5 @@
+# Copyright 2026 alrikkk
+# SPDX-License-Identifier: Apache-2.0
 """CUDA / NVIDIA GPU simulation runner for Windows/Linux CUDA hosts.
 
 Kept separate from ``simulator.py`` so Mac CPU runs remain isolated and
