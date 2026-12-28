@@ -1,3 +1,5 @@
+# Copyright 2026 alrikkk
+# SPDX-License-Identifier: Apache-2.0
 """FastAPI service for Sionna Link Lab."""
 
 from __future__ import annotations
@@ -9,7 +11,7 @@ from typing import Callable
 from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 
-from sionna_link_lab import __version__
+from sionna_link_lab import __author__, __license__, __source__, __version__
 from sionna_link_lab.config import (
     API_KEY_HASH_ENV,
     DEFAULT_CORS_ORIGINS,
@@ -66,7 +68,13 @@ def create_app(
 
     @app.get("/health")
     def health() -> dict[str, str]:
-        return {"status": "ok", "version": __version__}
+        return {
+            "status": "ok",
+            "version": __version__,
+            "author": __author__,
+            "license": __license__,
+            "source": __source__,
+        }
 
     @app.post(
         "/api/simulations",
