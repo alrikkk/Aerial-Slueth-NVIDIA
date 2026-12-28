@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from sionna_link_lab.theory import bits_per_symbol
 
-Modulation = Literal["qpsk", "16qam"]
+Modulation = Literal["qpsk", "16qam", "64qam"]
 Coding = Literal["uncoded", "ldpc"]
 Channel = Literal["awgn", "rayleigh"]
 
