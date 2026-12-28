@@ -145,3 +145,21 @@ def test_adaptive_target_errors_accumulates_batches() -> None:
     assert pt.error_count >= 30
     assert pt.bit_count >= 10_000
     assert pt.bit_count % 10_000 == 0
+
+
+def test_64qam_matches_theory_awgn_and_rayleigh() -> None:
+    # 120,000 is divisible by 6 bits/symbol
+    for channel in ("awgn", "rayleigh"):
+        req = SimulationRequest(
+            modulation="64qam",
+            channel=channel,
+            ebno_db_start=6.0,
+            ebno_db_stop=12.0,
+            ebno_db_step=6.0,
+            bit_count=120_000,
+            seed=42,
+        )
+        run = run_simulation(req)
+        for pt in run.points:
+            assert abs(pt.observed_ber - pt.theoretical_ber) < 5 * pt.theoretical_sigma
+        assert run.points[-1].observed_ber < run.points[0].observed_ber
