@@ -134,3 +134,54 @@ def test_load_dotenv_file_respects_existing_env(tmp_path: Path, monkeypatch) -> 
 
     assert os.environ["LINK_LAB_TEST_NEW"] == "hello"
     assert os.environ["LINK_LAB_TEST_EXISTING"] == "from-env"
+
+
+def test_experiment_endpoints_smoke(tmp_path: Path) -> None:
+    app = create_app(db_path=tmp_path / "exp.db", runner=_fake_runner)
+    client = TestClient(app)
+
+    ofdm = client.post(
+        "/api/experiments/ofdm",
+        json={
+            "modulation": "qpsk",
+            "tdl_model": "A",
+            "ebno_db_start": 0.0,
+            "ebno_db_stop": 6.0,
+            "ebno_db_step": 6.0,
+            "batch_size": 8,
+            "seed": 42,
+        },
+    )
+    assert ofdm.status_code == 200
+    assert len(ofdm.json()["points"]) == 2
+
+    neural = client.post(
+        "/api/experiments/neural-demapper",
+        json={
+            "modulation": "qpsk",
+            "ebno_db_start": 0.0,
+            "ebno_db_stop": 4.0,
+            "ebno_db_step": 4.0,
+            "train_steps": 25,
+            "eval_bits": 6_000,
+            "seed": 42,
+        },
+    )
+    assert neural.status_code == 200
+    assert neural.json()["parameter_count"] > 0
+
+    imp = client.post(
+        "/api/experiments/impairments",
+        json={
+            "modulation": "16qam",
+            "ebno_db_start": 4.0,
+            "ebno_db_stop": 8.0,
+            "ebno_db_step": 4.0,
+            "bit_count": 12_000,
+            "phase_noise_std_rad": 0.1,
+            "adc_bits": 4,
+            "seed": 42,
+        },
+    )
+    assert imp.status_code == 200
+    assert len(imp.json()["points"]) == 2
