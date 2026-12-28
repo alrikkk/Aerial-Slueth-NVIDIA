@@ -45,6 +45,7 @@ function getThemeColors() {
   return {
     qpsk: cs.getPropertyValue("--qpsk").trim() || "#0a84ff",
     "16qam": cs.getPropertyValue("--qam16").trim() || "#d97706",
+    "64qam": cs.getPropertyValue("--qam64").trim() || "#30a46c",
     grid: cs.getPropertyValue("--grid").trim() || "#27272b",
     axis: cs.getPropertyValue("--axis").trim() || "#52525a",
     text: cs.getPropertyValue("--text").trim() || "#f2f2f3",
