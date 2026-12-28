@@ -1,3 +1,6 @@
+// Copyright 2026 alrikkk
+// SPDX-License-Identifier: Apache-2.0
+
 const SVG_NS = "http://www.w3.org/2000/svg";
 const THEME_KEY = "sionna-link-lab-theme";
 
@@ -5,8 +8,18 @@ const apiStatusEl = document.getElementById("api-status");
 const themeToggleBtn = document.getElementById("theme-toggle");
 const themeLabelEl = document.getElementById("theme-label");
 const formEl = document.getElementById("sim-form");
+const ofdmFormEl = document.getElementById("ofdm-form");
+const neuralFormEl = document.getElementById("neural-form");
+const impairmentsFormEl = document.getElementById("impairments-form");
+const modeTabs = document.querySelectorAll(".mode-tab");
+const modePanels = document.querySelectorAll(".mode-panel");
 const runBtn = document.getElementById("run-btn");
 const compareBtn = document.getElementById("compare-btn");
+const compareLdpcBtn = document.getElementById("compare-ldpc-btn");
+const overlayRunsBtn = document.getElementById("overlay-runs-btn");
+const exportCsvBtn = document.getElementById("export-csv-btn");
+const exportJsonBtn = document.getElementById("export-json-btn");
+const deleteRunBtn = document.getElementById("delete-run-btn");
 const refreshRunsBtn = document.getElementById("refresh-runs-btn");
 const formErrorEl = document.getElementById("form-error");
 const runsListEl = document.getElementById("runs-list");
@@ -28,6 +41,7 @@ const CHART_H = 390;
 const CHART_PAD = { top: 22, right: 28, bottom: 52, left: 78 };
 
 let activeRunId = null;
+let selectedRunIds = new Set();
 let currentRuns = [];
 let fullView = null;
 let view = null;
@@ -90,7 +104,26 @@ function fmtBer(val) {
 function setBusy(busy) {
   runBtn.disabled = busy;
   compareBtn.disabled = busy;
+  compareLdpcBtn.disabled = busy;
   runBtn.textContent = busy ? "Running…" : "Run Simulation";
+}
+
+function updateOverlayButton() {
+  const n = selectedRunIds.size;
+  overlayRunsBtn.textContent = `Overlay (${n})`;
+  overlayRunsBtn.disabled = n < 2;
+}
+
+function seriesColor(run, idx, colors) {
+  const palette = [colors.qpsk, colors["16qam"], colors["64qam"], colors.axis];
+  if (currentRuns.length > 2) {
+    return palette[idx % palette.length];
+  }
+  // When comparing LDPC vs uncoded for the same modulation, give LDPC the secondary accent.
+  if (currentRuns.length === 2 && currentRuns[0].request.modulation === currentRuns[1].request.modulation) {
+    return run.coding === "ldpc" ? colors["16qam"] : colors.qpsk;
+  }
+  return colors[run.request.modulation] || palette[idx % palette.length];
 }
 
 function showFormError(message) {
@@ -153,7 +186,25 @@ async function loadRunsList() {
     }
     runsListEl.innerHTML = "";
     const colors = getThemeColors();
+    const visibleIds = new Set(runs.map((r) => r.id));
+    selectedRunIds = new Set([...selectedRunIds].filter((id) => visibleIds.has(id)));
+    updateOverlayButton();
+
     for (const run of runs) {
+      const row = document.createElement("div");
+      row.className = "run-row";
+
+      const check = document.createElement("input");
+      check.type = "checkbox";
+      check.className = "run-check";
+      check.checked = selectedRunIds.has(run.id);
+      check.title = "Select to overlay saved runs";
+      check.addEventListener("change", () => {
+        if (check.checked) selectedRunIds.add(run.id);
+        else selectedRunIds.delete(run.id);
+        updateOverlayButton();
+      });
+
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = `run-item${run.id === activeRunId ? " active" : ""}`;
@@ -168,7 +219,8 @@ async function loadRunsList() {
         </div>
       `;
       btn.addEventListener("click", () => openSavedRun(run.id));
-      runsListEl.appendChild(btn);
+      row.append(check, btn);
+      runsListEl.appendChild(row);
     }
   } catch (err) {
     runsListEl.innerHTML = `<p class="error-text">${escapeHtml(err.message)}</p>`;
@@ -247,6 +299,355 @@ async function handleCompare() {
   }
 }
 
+async function handleCompareLdpc() {
+  showFormError("");
+  setBusy(true);
+  try {
+    const base = readFormPayload();
+    if (base.bit_count % 500 !== 0) {
+      throw new Error("bit_count must be a multiple of 500 to compare LDPC vs. uncoded.");
+    }
+    const labelSuffix = base.label ? ` (${base.label})` : "";
+    const uncodedRun = await apiJson("/api/simulations", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...base, coding: "uncoded", label: `Uncoded ${base.modulation.toUpperCase()}${labelSuffix}` }),
+    });
+    const ldpcRun = await apiJson("/api/simulations", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...base, coding: "ldpc", label: `LDPC ${base.modulation.toUpperCase()}${labelSuffix}` }),
+    });
+    activeRunId = ldpcRun.id;
+    renderRuns([uncodedRun, ldpcRun]);
+    await loadRunsList();
+  } catch (err) {
+    showFormError(err.message);
+  } finally {
+    setBusy(false);
+  }
+}
+
+function downloadBlob(filename, content, mimeType) {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+function handleExportJson() {
+  if (!currentRuns.length) return;
+  const payload = currentRuns.length === 1 ? currentRuns[0] : currentRuns;
+  const name = `sionna-run-${currentRuns[0].id.slice(0, 8)}.json`;
+  downloadBlob(name, JSON.stringify(payload, null, 2), "application/json");
+}
+
+function handleExportCsv() {
+  if (!currentRuns.length) return;
+  const header = [
+    "run_id",
+    "modulation",
+    "coding",
+    "channel",
+    "seed",
+    "ebno_db",
+    "bit_count",
+    "error_count",
+    "observed_ber",
+    "theoretical_ber",
+    "low_error_warning",
+  ];
+  const lines = [header.join(",")];
+  for (const run of currentRuns) {
+    for (const pt of run.points) {
+      lines.push(
+        [
+          run.id,
+          run.request.modulation,
+          run.coding,
+          run.channel,
+          run.request.seed,
+          pt.ebno_db,
+          pt.bit_count,
+          pt.error_count,
+          pt.observed_ber,
+          pt.theoretical_ber,
+          pt.low_error_warning ? `"${pt.low_error_warning.replace(/"/g, '""')}"` : "",
+        ].join(",")
+      );
+    }
+  }
+  const name = `sionna-run-${currentRuns[0].id.slice(0, 8)}.csv`;
+  downloadBlob(name, lines.join("\n"), "text/csv;charset=utf-8");
+}
+
+async function handleDeleteCurrentRun() {
+  if (!currentRuns.length) return;
+  showFormError("");
+  try {
+    for (const run of currentRuns) {
+      const res = await fetch(`/api/simulations/${encodeURIComponent(run.id)}`, {
+        method: "DELETE",
+      });
+      if (!res.ok && res.status !== 404) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.detail || `Delete failed (${res.status})`);
+      }
+    }
+    currentRuns = [];
+    activeRunId = null;
+    fullView = null;
+    view = null;
+    chartEl.innerHTML = "";
+    chartLegendEl.innerHTML = "";
+    warningsBoxEl.hidden = true;
+    metadataCardEl.hidden = true;
+    chartTitleEl.textContent = "Bit-Error Rate (BER) vs. Eb/N0";
+    chartMetaEl.textContent = "Run a simulation or pick a saved run to plot simulated vs. theoretical BER.";
+    tableBodyEl.innerHTML = `<tr><td colspan="7" class="muted center">No data loaded.</td></tr>`;
+    await loadRunsList();
+  } catch (err) {
+    showFormError(err.message);
+  }
+}
+
+async function handleOverlaySelected() {
+  if (selectedRunIds.size < 2) return;
+  showFormError("");
+  try {
+    const loaded = [];
+    for (const id of selectedRunIds) {
+      loaded.push(await apiJson(`/api/simulations/${encodeURIComponent(id)}`));
+    }
+    activeRunId = null;
+    renderRuns(loaded);
+    await loadRunsList();
+  } catch (err) {
+    showFormError(err.message);
+  }
+}
+
+function makeSyntheticRun(id, mod, coding, channel, seed, runtime, label, points) {
+  return {
+    id,
+    created_at: new Date().toISOString(),
+    label,
+    coding,
+    coderate: 1.0,
+    channel,
+    device: "cpu",
+    request: { modulation: mod, coding, channel, bit_count: points[0]?.bit_count || 0, seed },
+    points,
+    package_versions: {},
+    runtime_seconds: runtime,
+    warnings: [],
+  };
+}
+
+async function handleOfdmSubmit(event) {
+  event.preventDefault();
+  showFormError("");
+  const btn = ofdmFormEl.querySelector("button[type=submit]");
+  btn.disabled = true;
+  try {
+    const fd = new FormData(ofdmFormEl);
+    const payload = {
+      modulation: String(fd.get("modulation")),
+      tdl_model: String(fd.get("tdl_model")),
+      ebno_db_start: Number(fd.get("ebno_db_start")),
+      ebno_db_stop: Number(fd.get("ebno_db_stop")),
+      ebno_db_step: Number(fd.get("ebno_db_step")),
+      batch_size: Number(fd.get("batch_size")),
+      delay_spread_ns: Number(fd.get("delay_spread_ns")),
+      perfect_csi: String(fd.get("perfect_csi")) === "true",
+      seed: Number(fd.get("seed")),
+    };
+    const res = await apiJson("/api/experiments/ofdm", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const run = makeSyntheticRun(
+      `ofdm-${res.tdl_model}`,
+      res.modulation,
+      "uncoded",
+      `TDL-${res.tdl_model}`,
+      res.seed,
+      res.runtime_seconds,
+      `OFDM TDL-${res.tdl_model} (${res.perfect_csi ? "perfect CSI" : "LS"})`,
+      res.points.map((p) => ({
+        ebno_db: p.ebno_db,
+        bit_count: p.bit_count,
+        error_count: p.error_count,
+        observed_ber: p.ber,
+        theoretical_ber: 0,
+        theoretical_sigma: 0,
+        low_error_warning: p.error_count < 100 ? "low errors" : null,
+      }))
+    );
+    activeRunId = null;
+    renderRuns([run]);
+    chartTitleEl.textContent = `${res.modulation.toUpperCase()} — OFDM + 3GPP TDL-${res.tdl_model} (${res.perfect_csi ? "Perfect CSI" : "LS Estimator"})`;
+  } catch (err) {
+    showFormError(err.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function handleNeuralSubmit(event) {
+  event.preventDefault();
+  showFormError("");
+  const btn = neuralFormEl.querySelector("button[type=submit]");
+  btn.disabled = true;
+  try {
+    const fd = new FormData(neuralFormEl);
+    const payload = {
+      modulation: String(fd.get("modulation")),
+      ebno_db_start: Number(fd.get("ebno_db_start")),
+      ebno_db_stop: Number(fd.get("ebno_db_stop")),
+      ebno_db_step: Number(fd.get("ebno_db_step")),
+      train_steps: Number(fd.get("train_steps")),
+      eval_bits: Number(fd.get("eval_bits")),
+      seed: Number(fd.get("seed")),
+    };
+    const res = await apiJson("/api/experiments/neural-demapper", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const clsRun = makeSyntheticRun(
+      "classical-app",
+      res.modulation,
+      "uncoded",
+      "awgn",
+      payload.seed,
+      res.train_seconds,
+      "Classical APP",
+      res.points.map((p) => ({
+        ebno_db: p.ebno_db,
+        bit_count: payload.eval_bits,
+        error_count: Math.round(p.classical_ber * payload.eval_bits),
+        observed_ber: p.classical_ber,
+        theoretical_ber: 0,
+        theoretical_sigma: 0,
+        low_error_warning: null,
+      }))
+    );
+    const nnRun = makeSyntheticRun(
+      "neural-mlp",
+      res.modulation,
+      "ldpc",
+      "awgn",
+      payload.seed,
+      res.train_seconds,
+      `Neural MLP (${res.parameter_count} params)`,
+      res.points.map((p) => ({
+        ebno_db: p.ebno_db,
+        bit_count: payload.eval_bits,
+        error_count: Math.round(p.neural_ber * payload.eval_bits),
+        observed_ber: p.neural_ber,
+        theoretical_ber: 0,
+        theoretical_sigma: 0,
+        low_error_warning: null,
+      }))
+    );
+    activeRunId = null;
+    renderRuns([clsRun, nnRun]);
+    chartTitleEl.textContent = `${res.modulation.toUpperCase()} — Classical APP vs. Neural Demapper (${res.parameter_count} params)`;
+    chartMetaEl.textContent = `Trained in ${res.train_seconds.toFixed(2)}s · ${payload.eval_bits.toLocaleString()} eval bits/point · CPU`;
+    chartLegendEl.innerHTML = `
+      <span class="legend-item"><span class="swatch" style="background:var(--qpsk)"></span>Classical APP</span>
+      <span class="legend-item"><span class="swatch" style="background:var(--qam16)"></span>Neural MLP</span>
+    `;
+  } catch (err) {
+    showFormError(err.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function handleImpairmentsSubmit(event) {
+  event.preventDefault();
+  showFormError("");
+  const btn = impairmentsFormEl.querySelector("button[type=submit]");
+  btn.disabled = true;
+  try {
+    const fd = new FormData(impairmentsFormEl);
+    const adcRaw = String(fd.get("adc_bits") || "").trim();
+    const payload = {
+      modulation: String(fd.get("modulation")),
+      ebno_db_start: Number(fd.get("ebno_db_start")),
+      ebno_db_stop: Number(fd.get("ebno_db_stop")),
+      ebno_db_step: Number(fd.get("ebno_db_step")),
+      bit_count: Number(fd.get("bit_count")),
+      phase_noise_std_rad: Number(fd.get("phase_noise_std_rad")),
+      adc_bits: adcRaw ? Number(adcRaw) : null,
+      seed: Number(fd.get("seed")),
+    };
+    const res = await apiJson("/api/experiments/impairments", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const idealRun = makeSyntheticRun(
+      "ideal",
+      res.modulation,
+      "uncoded",
+      "awgn",
+      res.seed,
+      0,
+      "Ideal AWGN",
+      res.points.map((p) => ({
+        ebno_db: p.ebno_db,
+        bit_count: payload.bit_count,
+        error_count: Math.round(p.ideal_ber * payload.bit_count),
+        observed_ber: p.ideal_ber,
+        theoretical_ber: 0,
+        theoretical_sigma: 0,
+        low_error_warning: null,
+      }))
+    );
+    const impRun = makeSyntheticRun(
+      "impaired",
+      res.modulation,
+      "ldpc",
+      "awgn",
+      res.seed,
+      0,
+      "Impaired",
+      res.points.map((p) => ({
+        ebno_db: p.ebno_db,
+        bit_count: payload.bit_count,
+        error_count: Math.round(p.impaired_ber * payload.bit_count),
+        observed_ber: p.impaired_ber,
+        theoretical_ber: 0,
+        theoretical_sigma: 0,
+        low_error_warning: null,
+      }))
+    );
+    activeRunId = null;
+    renderRuns([idealRun, impRun]);
+    const tags = [];
+    if (res.phase_noise_std_rad > 0) tags.push(`phase noise ${res.phase_noise_std_rad} rad`);
+    if (res.adc_bits) tags.push(`${res.adc_bits}-bit ADC`);
+    chartTitleEl.textContent = `${res.modulation.toUpperCase()} — Ideal vs. RF Impaired (${tags.join(", ") || "none"})`;
+    chartLegendEl.innerHTML = `
+      <span class="legend-item"><span class="swatch" style="background:var(--qpsk)"></span>Ideal AWGN</span>
+      <span class="legend-item"><span class="swatch" style="background:var(--qam16)"></span>Impaired</span>
+    `;
+  } catch (err) {
+    showFormError(err.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 function renderRuns(runs) {
   if (!runs.length) return;
   currentRuns = runs;
@@ -256,8 +657,11 @@ function renderRuns(runs) {
   const isCompare = runs.length > 1;
   const codingLabel = (r) => (r.coding === "ldpc" ? "5G LDPC r=1/2" : "Uncoded");
   const channelLabel = (r) => (r.channel === "rayleigh" ? "Rayleigh" : "AWGN");
+  const sameMod = isCompare && runs[0].request.modulation === runs[1].request.modulation;
   chartTitleEl.textContent = isCompare
-    ? `QPSK vs. 16-QAM at Equal Eb/N0 (${codingLabel(runs[0])}, ${channelLabel(runs[0])})`
+    ? sameMod
+      ? `${runs[0].request.modulation.toUpperCase()} — Uncoded vs. 5G LDPC r=1/2 (${channelLabel(runs[0])})`
+      : `QPSK vs. 16-QAM at Equal Eb/N0 (${codingLabel(runs[0])}, ${channelLabel(runs[0])})`
     : `${runs[0].request.modulation.toUpperCase()} (${codingLabel(runs[0])}, ${channelLabel(runs[0])}) — Simulated vs. Theory*`;
   chartMetaEl.textContent = isCompare
     ? `${runs[0].request.bit_count.toLocaleString()} bits/batch · seed ${runs[0].request.seed} · CPU`
@@ -318,18 +722,21 @@ function resetZoom() {
 function renderLegend(runs) {
   const colors = getThemeColors();
   chartLegendEl.innerHTML = "";
-  for (const run of runs) {
+  runs.forEach((run, idx) => {
     const mod = run.request.modulation;
-    const color = colors[mod] || colors.text;
+    const color = seriesColor(run, idx, colors);
     const codingShort = run.coding === "ldpc" ? "LDPC r=1/2" : "uncoded";
     const mc = document.createElement("span");
     mc.className = "legend-item";
     mc.innerHTML = `<span class="swatch" style="background:${color}"></span>${mod.toUpperCase()} ${codingShort}`;
-    const th = document.createElement("span");
-    th.className = "legend-item";
-    th.innerHTML = `<span class="swatch dashed" style="color:${color}"></span>${mod.toUpperCase()} theory*`;
-    chartLegendEl.append(mc, th);
-  }
+    chartLegendEl.append(mc);
+    if (idx === 0 || runs[0].request.modulation !== run.request.modulation) {
+      const th = document.createElement("span");
+      th.className = "legend-item";
+      th.innerHTML = `<span class="swatch dashed" style="color:${color}"></span>${mod.toUpperCase()} theory*`;
+      chartLegendEl.append(th);
+    }
+  });
 }
 
 function renderWarnings(runs) {
@@ -549,9 +956,9 @@ function renderChart(runs) {
   const dataLayer = el("g", { "clip-path": "url(#plot-clip)" });
   chartEl.appendChild(dataLayer);
 
-  for (const run of runs) {
+  runs.forEach((run, idx) => {
     const mod = run.request.modulation;
-    const color = colors[mod] || colors.text;
+    const color = seriesColor(run, idx, colors);
 
     // Theoretical dashed curve
     const theoryPts = run.points
@@ -631,7 +1038,7 @@ function renderChart(runs) {
       });
       dataLayer.appendChild(dot);
     }
-  }
+  });
 }
 
 function getSvgPointerNorm(evt) {
@@ -707,8 +1114,27 @@ themeToggleBtn.addEventListener("click", () => {
   applyTheme(current === "dark" ? "light" : "dark");
 });
 
+modeTabs.forEach((tab) => {
+  tab.addEventListener("click", () => {
+    const mode = tab.dataset.mode;
+    modeTabs.forEach((t) => t.classList.toggle("active", t === tab));
+    modePanels.forEach((panel) => {
+      panel.hidden = panel.dataset.panel !== mode;
+    });
+    showFormError("");
+  });
+});
+
 formEl.addEventListener("submit", handleRunSubmit);
+ofdmFormEl.addEventListener("submit", handleOfdmSubmit);
+neuralFormEl.addEventListener("submit", handleNeuralSubmit);
+impairmentsFormEl.addEventListener("submit", handleImpairmentsSubmit);
 compareBtn.addEventListener("click", handleCompare);
+compareLdpcBtn.addEventListener("click", handleCompareLdpc);
+overlayRunsBtn.addEventListener("click", handleOverlaySelected);
+exportCsvBtn.addEventListener("click", handleExportCsv);
+exportJsonBtn.addEventListener("click", handleExportJson);
+deleteRunBtn.addEventListener("click", handleDeleteCurrentRun);
 refreshRunsBtn.addEventListener("click", loadRunsList);
 
 initTheme();

@@ -119,6 +119,7 @@
             <div class="actions">
               <button type="submit" id="run-btn" class="btn-primary">Run Simulation</button>
               <button type="button" id="compare-btn" class="btn-secondary">Compare QPSK vs 16-QAM</button>
+              <button type="button" id="compare-ldpc-btn" class="btn-secondary">Compare LDPC vs Uncoded</button>
             </div>
           </form>
 
@@ -255,7 +256,14 @@
         </div>
 
         <div class="card" id="metadata-card" hidden>
-          <h2>Run Metadata &amp; Reproducibility</h2>
+          <div class="card-header">
+            <h2>Run Metadata &amp; Reproducibility</h2>
+            <div class="meta-actions">
+              <button type="button" id="export-csv-btn" class="btn-zoom">Export CSV</button>
+              <button type="button" id="export-json-btn" class="btn-zoom">Export JSON</button>
+              <button type="button" id="delete-run-btn" class="btn-zoom btn-danger-outline">Delete</button>
+            </div>
+          </div>
           <div id="metadata-grid" class="meta-grid"></div>
         </div>
 

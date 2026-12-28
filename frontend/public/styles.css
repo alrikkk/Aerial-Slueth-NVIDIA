@@ -526,6 +526,19 @@ button:disabled {
   color: var(--muted);
 }
 
+.meta-actions {
+  display: inline-flex;
+  gap: 6px;
+}
+
+.btn-danger-outline {
+  color: var(--danger);
+}
+
+.btn-danger-outline:hover {
+  border-color: var(--danger);
+}
+
 .meta-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
