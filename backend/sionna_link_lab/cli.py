@@ -19,7 +19,7 @@ def build_parser() -> argparse.ArgumentParser:
         prog="sionna-link-lab",
         description="Run a reproducible AWGN BER sweep (uncoded or 5G LDPC) with Sionna PHY on CPU.",
     )
-    parser.add_argument("--modulation", choices=["qpsk", "16qam"], default="qpsk")
+    parser.add_argument("--modulation", choices=["qpsk", "16qam", "64qam"], default="qpsk")
     parser.add_argument("--coding", choices=["uncoded", "ldpc"], default="uncoded")
     parser.add_argument("--channel", choices=["awgn", "rayleigh"], default="awgn")
     parser.add_argument("--start", type=float, default=0.0, help="Start Eb/N0 (dB)")
