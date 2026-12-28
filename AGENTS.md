@@ -16,8 +16,8 @@ When modifying or redistributing code from this repository:
 
 | Date | Author / Handle | Role | Notes |
 | --- | --- | --- | --- |
-| 2026-12 | `alrikkk` | Original author | Created Sionna Link Lab (`alternate_macos` and `alternate_windows` branches), reviewed and tested changes |
-| 2026-12 | Claude | Research | Assisted with research, code review, and feedback |
+| 2026-12 | `alrikkk` | Original author | Created Sionna Link Lab (`alternate_macos` and `alternate_windows` branches), code review, testing, and agent orchestration |
+| 2026-12 | Claude | Research | Assisted with research and feedback |
 | 2026-12 | Antigravity (Gemini) | Code writer | Implemented backend, frontend, tests, documentation, and git workflow |
 
 ## Repository Conventions
