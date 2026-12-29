@@ -348,6 +348,25 @@ button:disabled {
   border-radius: 8px;
 }
 
+.mode-tabs-5 {
+  grid-template-columns: repeat(5, 1fr);
+}
+
+.constellation-wrap {
+  display: flex;
+  justify-content: center;
+  background: var(--chart-bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px;
+}
+
+#constellation-chart {
+  width: 100%;
+  max-width: 380px;
+  height: auto;
+}
+
 .mode-tab {
   padding: 6px 4px;
   font-size: 0.76rem;
