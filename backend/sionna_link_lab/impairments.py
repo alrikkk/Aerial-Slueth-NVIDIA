@@ -58,8 +58,31 @@ def compare_impairments(
     phase_noise_std_rad: float = 0.0,
     adc_bits: int | None = None,
     seed: int = 42,
+    constellation_sample_size: int = 0,
 ) -> list[ImpairmentPoint]:
     """Compare ideal AWGN BER against phase-noise and/or ADC-impaired BER."""
+    points, _ = compare_impairments_with_constellation(
+        modulation=modulation,
+        ebno_db_values=ebno_db_values,
+        bit_count=bit_count,
+        phase_noise_std_rad=phase_noise_std_rad,
+        adc_bits=adc_bits,
+        seed=seed,
+        constellation_sample_size=constellation_sample_size,
+    )
+    return points
+
+
+def compare_impairments_with_constellation(
+    modulation: str = "qpsk",
+    ebno_db_values: list[float] | None = None,
+    bit_count: int = 100_000,
+    phase_noise_std_rad: float = 0.0,
+    adc_bits: int | None = None,
+    seed: int = 42,
+    constellation_sample_size: int = 400,
+) -> tuple[list[ImpairmentPoint], list[dict[str, float]]]:
+    """Return impairment BER sweep points plus a sample of impaired I/Q symbols."""
     from sionna.phy import config
     from sionna.phy.channel import AWGN
     from sionna.phy.mapping import BinarySource, Demapper, Mapper
@@ -82,7 +105,8 @@ def compare_impairments(
     syms = mapper(bits)
 
     points: list[ImpairmentPoint] = []
-    for ebno_db in ebno_list:
+    constellation: list[dict[str, float]] = []
+    for idx, ebno_db in enumerate(ebno_list):
         no = ebnodb2no(ebno_db, k, 1.0, device="cpu")
         rx = channel(syms, no)
         ideal_dec = demapper(rx, no)
@@ -96,6 +120,13 @@ def compare_impairments(
         imp_dec = demapper(imp_rx, no)
         imp_ber = float((bits != imp_dec).float().mean().item())
 
+        if constellation_sample_size > 0 and idx == len(ebno_list) - 1:
+            flat = imp_rx.reshape(-1)[:constellation_sample_size]
+            constellation = [
+                {"i": round(float(re), 4), "q": round(float(im), 4)}
+                for re, im in zip(flat.real.tolist(), flat.imag.tolist())
+            ]
+
         points.append(
             ImpairmentPoint(
                 ebno_db=float(ebno_db),
@@ -103,4 +134,4 @@ def compare_impairments(
                 impaired_ber=imp_ber,
             )
         )
-    return points
+    return points, constellation
