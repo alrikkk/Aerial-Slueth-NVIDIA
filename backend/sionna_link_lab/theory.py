@@ -20,17 +20,24 @@ def bits_per_symbol(modulation: str) -> int:
     return MODULATION_BITS_PER_SYMBOL[key]
 
 
-def theoretical_ber(modulation: str, ebno_db: float, channel: str = "awgn") -> float:
-    """Return exact theoretical BER for uncoded Gray-coded QAM.
+def theoretical_ber(
+    modulation: str,
+    ebno_db: float,
+    channel: str = "awgn",
+    rician_k_db: float = 6.0,
+) -> float:
+    """Return theoretical BER for uncoded Gray-coded QAM.
 
     Parameters
     ----------
     modulation:
-        One of ``"qpsk"`` or ``"16qam"``.
+        One of ``"qpsk"``, ``"16qam"``, or ``"64qam"``.
     ebno_db:
         Signal energy per bit relative to noise power spectral density, in dB.
     channel:
-        One of ``"awgn"`` or ``"rayleigh"`` (flat fading with perfect CSI).
+        One of ``"awgn"``, ``"rayleigh"``, or ``"rician"`` (flat fading, perfect CSI).
+    rician_k_db:
+        Rician K-factor in dB (ratio of LOS to NLOS power). Used when ``channel="rician"``.
     """
     key = modulation.lower()
     ch = channel.lower()
@@ -90,8 +97,44 @@ def theoretical_ber(modulation: str, ebno_db: float, channel: str = "awgn") -> f
                 + _rayleigh_erfc_avg(81.0 / 7.0)
                 - _rayleigh_erfc_avg(169.0 / 7.0)
             ) / 24.0
+
+    elif ch == "rician":
+        # MGF-based Craig integral for E[erfc(sqrt(scale * gamma))] in Rician fading.
+        k_lin = 10.0 ** (rician_k_db / 10.0)
+
+        def _rician_erfc_avg(scale: float) -> float:
+            n = 128
+            dtheta = (0.5 * math.pi) / n
+            total = 0.0
+            for idx in range(n):
+                theta = (idx + 0.5) * dtheta
+                s = scale / (math.sin(theta) ** 2)
+                sg = s * ebno_linear
+                denom = 1.0 + k_lin + sg
+                mgf = ((1.0 + k_lin) / denom) * math.exp(-k_lin * sg / denom)
+                total += mgf
+            return (2.0 / math.pi) * total * dtheta
+
+        if key == "qpsk":
+            return 0.5 * _rician_erfc_avg(1.0)
+
+        if key == "16qam":
+            return (
+                3.0 * _rician_erfc_avg(0.4)
+                + 2.0 * _rician_erfc_avg(3.6)
+                - _rician_erfc_avg(10.0)
+            ) / 8.0
+
+        if key == "64qam":
+            return (
+                7.0 * _rician_erfc_avg(1.0 / 7.0)
+                + 6.0 * _rician_erfc_avg(9.0 / 7.0)
+                - _rician_erfc_avg(25.0 / 7.0)
+                + _rician_erfc_avg(81.0 / 7.0)
+                - _rician_erfc_avg(169.0 / 7.0)
+            ) / 24.0
     else:
-        raise ValueError(f"Unsupported channel '{channel}'. Supported: awgn, rayleigh.")
+        raise ValueError(f"Unsupported channel '{channel}'. Supported: awgn, rayleigh, rician.")
 
     supported = ", ".join(sorted(MODULATION_BITS_PER_SYMBOL))
     raise ValueError(f"Unsupported modulation '{modulation}'. Supported: {supported}.")
