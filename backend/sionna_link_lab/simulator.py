@@ -76,6 +76,10 @@ def run_simulation(request: SimulationRequest) -> SimulationRun:
     k = bits_per_symbol(request.modulation)
     is_ldpc = request.coding == "ldpc"
     is_rayleigh = request.channel == "rayleigh"
+    is_rician = request.channel == "rician"
+    k_lin = 10.0 ** (request.rician_k_db / 10.0) if is_rician else 0.0
+    los_scale = (k_lin / (k_lin + 1.0)) ** 0.5
+    nlos_scale = (1.0 / (k_lin + 1.0)) ** 0.5
 
     max_bits_cap = (
         request.max_bits
@@ -129,11 +133,15 @@ def run_simulation(request: SimulationRequest) -> SimulationRun:
         def _transmit_and_decode(
             symbols: torch.Tensor, no: torch.Tensor
         ) -> torch.Tensor:
-            if is_rayleigh:
-                # Complex circular Gaussian flat fading: E[|h|^2] = 1
+            if is_rayleigh or is_rician:
+                # Complex circular Gaussian NLOS component: E[|h_nlos|^2] = 1
                 real = torch.randn(symbols.shape, device=device, dtype=symbols.real.dtype)
                 imag = torch.randn(symbols.shape, device=device, dtype=symbols.real.dtype)
-                h = torch.complex(real, imag) / (2.0**0.5)
+                h_nlos = torch.complex(real, imag) / (2.0**0.5)
+                if is_rician:
+                    h = los_scale + nlos_scale * h_nlos
+                else:
+                    h = h_nlos
                 faded = h * symbols
                 received = awgn(faded, no)
                 # Perfect CSI zero-forcing equalization + effective per-symbol noise variance
@@ -176,7 +184,12 @@ def run_simulation(request: SimulationRequest) -> SimulationRun:
 
             observed = total_errors / total_bits
             # Reference curve is always the uncoded analytical BER for the chosen channel.
-            theory = theoretical_ber(request.modulation, ebno_db, channel=request.channel)
+            theory = theoretical_ber(
+                request.modulation,
+                ebno_db,
+                channel=request.channel,
+                rician_k_db=request.rician_k_db,
+            )
             sigma = binomial_std(theory, total_bits)
             warning = _error_warning(total_errors, ebno_db)
             if warning:
