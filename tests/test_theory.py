@@ -52,4 +52,12 @@ def test_rayleigh_ber_exceeds_awgn_and_decreases() -> None:
     assert math.isclose(ray_qpsk[0], 0.5 * (1.0 - 1.0 / math.sqrt(2.0)), rel_tol=1e-6)
 
     with pytest.raises(ValueError, match="Unsupported channel"):
-        theoretical_ber("qpsk", 0.0, channel="rician")
+        theoretical_ber("qpsk", 0.0, channel="nakagami")
+
+
+def test_rician_ber_lies_between_awgn_and_rayleigh() -> None:
+    for ebno in (0.0, 5.0, 10.0):
+        awgn = theoretical_ber("qpsk", ebno, channel="awgn")
+        rician = theoretical_ber("qpsk", ebno, channel="rician", rician_k_db=6.0)
+        rayleigh = theoretical_ber("qpsk", ebno, channel="rayleigh")
+        assert awgn < rician < rayleigh
