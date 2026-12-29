@@ -13,7 +13,7 @@ from sionna_link_lab.theory import bits_per_symbol
 
 Modulation = Literal["qpsk", "16qam", "64qam"]
 Coding = Literal["uncoded", "ldpc"]
-Channel = Literal["awgn", "rayleigh"]
+Channel = Literal["awgn", "rayleigh", "rician"]
 
 LDPC_INFO_BITS = 500
 LDPC_CODE_BITS = 1_000
@@ -45,7 +45,13 @@ class SimulationRequest(BaseModel):
     )
     channel: Channel = Field(
         default="awgn",
-        description="Channel model: awgn or rayleigh (flat fading with perfect CSI).",
+        description="Channel model: awgn, rayleigh, or rician (flat fading with perfect CSI).",
+    )
+    rician_k_db: float = Field(
+        default=6.0,
+        ge=-10.0,
+        le=30.0,
+        description="Rician K-factor in dB (LOS/NLOS power ratio). Used when channel='rician'.",
     )
     target_errors: int | None = Field(
         default=None,
