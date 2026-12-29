@@ -19,7 +19,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--modulation", choices=["qpsk", "16qam", "64qam"], default="qpsk")
     parser.add_argument("--coding", choices=["uncoded", "ldpc"], default="uncoded")
-    parser.add_argument("--channel", choices=["awgn", "rayleigh"], default="awgn")
+    parser.add_argument("--channel", choices=["awgn", "rayleigh", "rician"], default="awgn")
+    parser.add_argument("--rician-k-db", type=float, default=6.0, help="Rician K-factor (dB)")
     parser.add_argument("--start", type=float, default=0.0, help="Start Eb/N0 (dB)")
     parser.add_argument("--stop", type=float, default=8.0, help="Stop Eb/N0 (dB)")
     parser.add_argument("--step", type=float, default=2.0, help="Step Eb/N0 (dB)")
@@ -51,6 +52,7 @@ def main(argv: list[str] | None = None) -> int:
         modulation=args.modulation,
         coding=args.coding,
         channel=args.channel,
+        rician_k_db=args.rician_k_db,
         ebno_db_start=args.start,
         ebno_db_stop=args.stop,
         ebno_db_step=args.step,
