@@ -190,3 +190,18 @@ def test_experiment_endpoints_smoke(tmp_path: Path) -> None:
     )
     assert imp.status_code == 200
     assert len(imp.json()["points"]) == 2
+    assert len(imp.json()["constellation"]) == 400
+
+    mimo = client.post(
+        "/api/experiments/mimo",
+        json={
+            "modulation": "qpsk",
+            "ebno_db_start": 0.0,
+            "ebno_db_stop": 9.0,
+            "ebno_db_step": 9.0,
+            "bit_count": 24_000,
+            "seed": 42,
+        },
+    )
+    assert mimo.status_code == 200
+    assert len(mimo.json()["points"]) == 2
