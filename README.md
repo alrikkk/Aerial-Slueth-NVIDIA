@@ -12,7 +12,7 @@
 
 For the macOS CPU baseline, see the `alternate_macos` branch. Full hardware notes and Aerial/AODT requirements live in [aerial-verdict.md](aerial-verdict.md), and CUDA setup details are in [windows_gpu_setup.md](windows_gpu_setup.md).
 
-![Sionna Link Lab AWGN BER Comparison](docs/ber_comparison.png)
+![Sionna Link Lab dark-mode dashboard](docs/dashboard.png)
 
 ## What is in here
 
