@@ -20,7 +20,8 @@ from sionna_link_lab.config import (
     DEFAULT_DB_PATH,
     verify_api_key,
 )
-from sionna_link_lab.impairments import compare_impairments
+from sionna_link_lab.impairments import compare_impairments_with_constellation
+from sionna_link_lab.mimo import run_alamouti_2x2_sweep
 from sionna_link_lab.models import (
     Modulation,
     SimulationRequest,
@@ -71,6 +72,17 @@ class ImpairmentsRequest(BaseModel):
     bit_count: int = Field(default=60_000, ge=6_000, le=300_000)
     phase_noise_std_rad: float = Field(default=0.1, ge=0.0, le=0.5)
     adc_bits: int | None = Field(default=4, ge=1, le=12)
+    seed: int = Field(default=42, ge=0, le=2**32 - 1)
+
+
+class MimoRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    modulation: Modulation = "qpsk"
+    ebno_db_start: float = Field(default=0.0, ge=-10.0, le=24.0)
+    ebno_db_stop: float = Field(default=12.0, ge=-10.0, le=24.0)
+    ebno_db_step: float = Field(default=3.0, ge=0.5, le=10.0)
+    bit_count: int = Field(default=60_000, ge=6_000, le=240_000)
     seed: int = Field(default=42, ge=0, le=2**32 - 1)
 
 
@@ -218,13 +230,14 @@ def create_app(
     def run_impairments_experiment(request: ImpairmentsRequest) -> dict[str, object]:
         ebnos = _sweep_values(request.ebno_db_start, request.ebno_db_stop, request.ebno_db_step)
         try:
-            pts = compare_impairments(
+            pts, constellation = compare_impairments_with_constellation(
                 modulation=request.modulation,
                 ebno_db_values=ebnos,
                 bit_count=request.bit_count,
                 phase_noise_std_rad=request.phase_noise_std_rad,
                 adc_bits=request.adc_bits,
                 seed=request.seed,
+                constellation_sample_size=400,
             )
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -233,8 +246,24 @@ def create_app(
             "phase_noise_std_rad": request.phase_noise_std_rad,
             "adc_bits": request.adc_bits,
             "seed": request.seed,
+            "constellation_ebno_db": ebnos[-1],
+            "constellation": constellation,
             "points": [asdict(p) for p in pts],
         }
+
+    @app.post("/api/experiments/mimo", dependencies=[Depends(require_api_key)])
+    def run_mimo_experiment(request: MimoRequest) -> dict[str, object]:
+        ebnos = _sweep_values(request.ebno_db_start, request.ebno_db_stop, request.ebno_db_step)
+        try:
+            res = run_alamouti_2x2_sweep(
+                modulation=request.modulation,
+                ebno_db_values=ebnos,
+                bit_count=request.bit_count,
+                seed=request.seed,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return asdict(res)
 
     return app
 
