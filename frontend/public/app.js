@@ -118,15 +118,78 @@ function updateOverlayButton() {
   overlayRunsBtn.disabled = n < 2;
 }
 
+function hslToRgbHex(h, s, l) {
+  const c = (1 - Math.abs(2 * l - 1)) * s;
+  const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+  const m = l - c / 2;
+  let r = 0, g = 0, b = 0;
+  if (h < 60) [r, g, b] = [c, x, 0];
+  else if (h < 120) [r, g, b] = [x, c, 0];
+  else if (h < 180) [r, g, b] = [0, c, x];
+  else if (h < 240) [r, g, b] = [0, x, c];
+  else if (h < 300) [r, g, b] = [x, 0, c];
+  else [r, g, b] = [c, 0, x];
+  const toHex = (v) => Math.round((v + m) * 255).toString(16).padStart(2, "0");
+  return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
+}
+
+// 64 maximally-distinct hues ordered with golden-angle separation (zero collisions
+// for the first 64 runs). Lightness/saturation adapt automatically to light/dark mode.
+const DISTINCT_64_HUES = Array.from({ length: 64 }, (_, i) => (i * 137.508) % 360);
+const runColorSlot = new Map();
+
+function assignRunColors(runs) {
+  // Preserve existing assignments for already-seen IDs; assign lowest unused slot to new ones.
+  const used = new Set();
+  const visible = new Set(runs.map((r) => r.id));
+  for (const [id, slot] of runColorSlot.entries()) {
+    if (!visible.has(id)) runColorSlot.delete(id);
+    else used.add(slot);
+  }
+  for (const run of runs) {
+    if (runColorSlot.has(run.id)) continue;
+    let slot = 0;
+    while (used.has(slot) && slot < 64) slot++;
+    if (slot >= 64) slot = runColorSlot.size % 64;
+    runColorSlot.set(run.id, slot);
+    used.add(slot);
+  }
+}
+
+function runColor(runId) {
+  const key = String(runId || "default");
+  if (!runColorSlot.has(key)) {
+    const used = new Set(runColorSlot.values());
+    let slot = 0;
+    while (used.has(slot) && slot < 64) slot++;
+    if (slot >= 64) slot = runColorSlot.size % 64;
+    runColorSlot.set(key, slot);
+  }
+  const slot = runColorSlot.get(key) % 64;
+  const hue = DISTINCT_64_HUES[slot];
+  const isLight = document.documentElement.getAttribute("data-theme") === "light";
+  // Vary saturation/lightness subtly across the 64 slots for even stronger separation.
+  const band = Math.floor(slot / 16);
+  const lightness = isLight
+    ? [0.38, 0.30, 0.46, 0.34][band]
+    : [0.60, 0.72, 0.52, 0.66][band];
+  const saturation = isLight
+    ? [0.85, 0.72, 0.90, 0.62][band]
+    : [0.86, 0.92, 0.75, 0.68][band];
+  return hslToRgbHex(hue, saturation, lightness);
+}
+
+function runDisplayName(run) {
+  const mod = run.request.modulation.toUpperCase();
+  const codingTag = run.coding === "ldpc" ? "LDPC r=1/2" : "uncoded";
+  const shortId = run.id ? run.id.slice(0, 6) : "";
+  if (run.label) return `${run.label} (${shortId})`;
+  return `${mod} ${codingTag} · ${run.channel.toUpperCase()} (${shortId})`;
+}
+
 function seriesColor(run, idx, colors) {
+  if (run && run.id) return runColor(run.id);
   const palette = [colors.qpsk, colors["16qam"], colors["64qam"], colors.axis];
-  if (currentRuns.length > 2) {
-    return palette[idx % palette.length];
-  }
-  // When comparing LDPC vs uncoded for the same modulation, give LDPC the secondary accent.
-  if (currentRuns.length === 2 && currentRuns[0].request.modulation === currentRuns[1].request.modulation) {
-    return run.coding === "ldpc" ? colors["16qam"] : colors.qpsk;
-  }
   return colors[run.request.modulation] || palette[idx % palette.length];
 }
 
@@ -192,6 +255,7 @@ async function loadRunsList() {
     const colors = getThemeColors();
     const visibleIds = new Set(runs.map((r) => r.id));
     selectedRunIds = new Set([...selectedRunIds].filter((id) => visibleIds.has(id)));
+    assignRunColors(runs);
     updateOverlayButton();
 
     for (const run of runs) {
@@ -207,23 +271,45 @@ async function loadRunsList() {
         if (check.checked) selectedRunIds.add(run.id);
         else selectedRunIds.delete(run.id);
         updateOverlayButton();
+        if (selectedRunIds.size >= 1) {
+          handleOverlaySelected();
+        }
       });
 
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = `run-item${run.id === activeRunId ? " active" : ""}`;
       const codingTag = run.coding === "ldpc" ? "LDPC r=1/2" : "uncoded";
+      const color = runColor(run.id);
+      if (run.id === activeRunId || selectedRunIds.has(run.id)) {
+        btn.style.borderColor = color;
+      }
       btn.innerHTML = `
         <div class="run-item-top">
-          <span>${escapeHtml(run.label || `${run.modulation.toUpperCase()} ${codingTag}`)}</span>
-          <span style="color:${colors[run.modulation] || colors.text}">${run.modulation.toUpperCase()}</span>
+          <span style="display:inline-flex;align-items:center;gap:6px;">
+            <span style="width:8px;height:8px;border-radius:50%;background:${color};flex:0 0 auto;"></span>
+            <span>${escapeHtml(run.label || `${run.modulation.toUpperCase()} ${codingTag}`)}</span>
+          </span>
+          <span style="color:${color}">${run.modulation.toUpperCase()}</span>
         </div>
         <div class="run-item-sub">
-          ${run.channel.toUpperCase()} · ${codingTag} · ${run.ebno_db_start}–${run.ebno_db_stop} dB · seed ${run.seed}
+          ${run.channel.toUpperCase()} · ${codingTag} · ${run.ebno_db_start}–${run.ebno_db_stop} dB · seed ${run.seed} · ${run.id.slice(0, 6)}
         </div>
       `;
       btn.addEventListener("click", () => openSavedRun(run.id));
-      row.append(check, btn);
+
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "run-delete-btn";
+      delBtn.title = "Delete saved run";
+      delBtn.setAttribute("aria-label", "Delete saved run");
+      delBtn.textContent = "×";
+      delBtn.addEventListener("click", (evt) => {
+        evt.stopPropagation();
+        deleteSingleSavedRun(run.id);
+      });
+
+      row.append(check, btn, delBtn);
       runsListEl.appendChild(row);
     }
   } catch (err) {
@@ -390,6 +476,41 @@ function handleExportCsv() {
   downloadBlob(name, lines.join("\n"), "text/csv;charset=utf-8");
 }
 
+async function deleteSingleSavedRun(runId) {
+  showFormError("");
+  try {
+    const res = await fetch(`/api/simulations/${encodeURIComponent(runId)}`, {
+      method: "DELETE",
+    });
+    if (!res.ok && res.status !== 404) {
+      const data = await res.json().catch(() => ({}));
+      throw new Error(data.detail || `Delete failed (${res.status})`);
+    }
+    selectedRunIds.delete(runId);
+    const remaining = currentRuns.filter((r) => r.id !== runId);
+    if (remaining.length > 0 && remaining.length !== currentRuns.length) {
+      activeRunId = remaining.length === 1 ? remaining[0].id : null;
+      renderRuns(remaining);
+    } else if (remaining.length === 0 && currentRuns.length > 0) {
+      currentRuns = [];
+      activeRunId = null;
+      fullView = null;
+      view = null;
+      chartEl.innerHTML = "";
+      chartLegendEl.innerHTML = "";
+      warningsBoxEl.hidden = true;
+      metadataCardEl.hidden = true;
+      constellationCardEl.hidden = true;
+      chartTitleEl.textContent = "Bit-Error Rate (BER) vs. Eb/N0";
+      chartMetaEl.textContent = "Run a simulation or pick a saved run to plot simulated vs. theoretical BER.";
+      tableBodyEl.innerHTML = `<tr><td colspan="7" class="muted center">No data loaded.</td></tr>`;
+    }
+    await loadRunsList();
+  } catch (err) {
+    showFormError(err.message);
+  }
+}
+
 async function handleDeleteCurrentRun() {
   if (!currentRuns.length) return;
   showFormError("");
@@ -421,14 +542,14 @@ async function handleDeleteCurrentRun() {
 }
 
 async function handleOverlaySelected() {
-  if (selectedRunIds.size < 2) return;
+  if (selectedRunIds.size < 1) return;
   showFormError("");
   try {
     const loaded = [];
     for (const id of selectedRunIds) {
       loaded.push(await apiJson(`/api/simulations/${encodeURIComponent(id)}`));
     }
-    activeRunId = null;
+    activeRunId = loaded.length === 1 ? loaded[0].id : null;
     renderRuns(loaded);
     await loadRunsList();
   } catch (err) {
@@ -778,16 +899,28 @@ function renderRuns(runs) {
 
   const isCompare = runs.length > 1;
   const codingLabel = (r) => (r.coding === "ldpc" ? "5G LDPC r=1/2" : "Uncoded");
-  const channelLabel = (r) => (r.channel === "rayleigh" ? "Rayleigh" : "AWGN");
-  const sameMod = isCompare && runs[0].request.modulation === runs[1].request.modulation;
-  chartTitleEl.textContent = isCompare
-    ? sameMod
-      ? `${runs[0].request.modulation.toUpperCase()} — Uncoded vs. 5G LDPC r=1/2 (${channelLabel(runs[0])})`
-      : `QPSK vs. 16-QAM at Equal Eb/N0 (${codingLabel(runs[0])}, ${channelLabel(runs[0])})`
-    : `${runs[0].request.modulation.toUpperCase()} (${codingLabel(runs[0])}, ${channelLabel(runs[0])}) — Simulated vs. Theory*`;
-  chartMetaEl.textContent = isCompare
-    ? `${runs[0].request.bit_count.toLocaleString()} bits/batch · seed ${runs[0].request.seed} · CPU`
-    : `${runs[0].request.bit_count.toLocaleString()} bits/batch · seed ${runs[0].request.seed} · ${runs[0].runtime_seconds.toFixed(3)}s on ${runs[0].device}`;
+  const channelLabel = (r) =>
+    r.channel === "rayleigh" ? "Rayleigh" : r.channel === "rician" ? "Rician" : "AWGN";
+
+  if (runs.length > 2) {
+    chartTitleEl.textContent = `Overlay: ${runs.length} Saved Runs`;
+    chartMetaEl.textContent = runs
+      .map((r) => `${r.request.modulation.toUpperCase()} ${r.coding}/${channelLabel(r)}`)
+      .join(" · ");
+  } else if (isCompare) {
+    const [a, b] = runs;
+    if (a.request.modulation === b.request.modulation && a.coding !== b.coding) {
+      chartTitleEl.textContent = `${a.request.modulation.toUpperCase()} — Uncoded vs. 5G LDPC r=1/2 (${channelLabel(a)})`;
+    } else if (a.channel !== b.channel) {
+      chartTitleEl.textContent = `${a.request.modulation.toUpperCase()} — ${channelLabel(a)} vs. ${channelLabel(b)}`;
+    } else {
+      chartTitleEl.textContent = `${a.request.modulation.toUpperCase()} vs. ${b.request.modulation.toUpperCase()} (${codingLabel(a)}, ${channelLabel(a)})`;
+    }
+    chartMetaEl.textContent = `${a.request.bit_count.toLocaleString()} bits/batch · seed ${a.request.seed} · CPU`;
+  } else {
+    chartTitleEl.textContent = `${runs[0].request.modulation.toUpperCase()} (${codingLabel(runs[0])}, ${channelLabel(runs[0])}) — Simulated vs. Theory*`;
+    chartMetaEl.textContent = `${runs[0].request.bit_count.toLocaleString()} bits/batch · seed ${runs[0].request.seed} · ${runs[0].runtime_seconds.toFixed(3)}s on ${runs[0].device}`;
+  }
 
   renderLegend(runs);
   renderChart(runs);
@@ -1078,6 +1211,82 @@ function renderChart(runs) {
   const dataLayer = el("g", { "clip-path": "url(#plot-clip)" });
   chartEl.appendChild(dataLayer);
 
+  const lineMeta = runs.map((run, idx) => {
+    const color = seriesColor(run, idx, colors);
+    const pts = run.points
+      .filter((p) => p.observed_ber > 0)
+      .map((p) => ({ x: xScale(p.ebno_db), y: yScale(p.observed_ber), raw: p }));
+    return { run, color, displayName: runDisplayName(run), pts };
+  });
+
+  function distToSegment(px, py, x1, y1, x2, y2) {
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const lenSq = dx * dx + dy * dy;
+    if (lenSq === 0) return Math.hypot(px - x1, py - y1);
+    const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / lenSq));
+    return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+  }
+
+  function findOverlappingLinesAt(svgX, svgY) {
+    const hits = [];
+    for (const meta of lineMeta) {
+      if (meta.pts.length < 2) continue;
+      for (let i = 0; i < meta.pts.length - 1; i++) {
+        const a = meta.pts[i];
+        const b = meta.pts[i + 1];
+        if (distToSegment(svgX, svgY, a.x, a.y, b.x, b.y) <= 8) {
+          hits.push(meta);
+          break;
+        }
+      }
+    }
+    return hits;
+  }
+
+  function findOverlappingDotsAt(cx, cy) {
+    const hits = [];
+    for (const meta of lineMeta) {
+      for (const pt of meta.run.points) {
+        const px = xScale(pt.ebno_db);
+        const py = pt.observed_ber > 0 ? yScale(pt.observed_ber) : H - pad.bottom - 5;
+        if (Math.hypot(px - cx, py - cy) <= 8) {
+          hits.push({ meta, pt });
+          break;
+        }
+      }
+    }
+    return hits;
+  }
+
+  // Detect any pair of runs whose curves overlap closely and note it in chart meta.
+  if (runs.length > 1) {
+    const overlapNames = new Set();
+    for (let i = 0; i < lineMeta.length; i++) {
+      for (let j = i + 1; j < lineMeta.length; j++) {
+        let shared = false;
+        for (const p1 of lineMeta[i].pts) {
+          for (const p2 of lineMeta[j].pts) {
+            if (Math.hypot(p1.x - p2.x, p1.y - p2.y) <= 5) {
+              shared = true;
+              break;
+            }
+          }
+          if (shared) break;
+        }
+        if (shared) {
+          overlapNames.add(`${lineMeta[i].displayName} & ${lineMeta[j].displayName}`);
+        }
+      }
+    }
+    const baseMeta = chartMetaEl.textContent.replace(/\s·\sOverlapping:.*$/, "");
+    if (overlapNames.size > 0) {
+      chartMetaEl.textContent = `${baseMeta} · Overlapping: ${[...overlapNames].join("; ")}`;
+    } else {
+      chartMetaEl.textContent = baseMeta;
+    }
+  }
+
   runs.forEach((run, idx) => {
     const mod = run.request.modulation;
     const color = seriesColor(run, idx, colors);
@@ -1105,15 +1314,57 @@ function renderChart(runs) {
       .filter((p) => p.observed_ber > 0)
       .map((p) => `${xScale(p.ebno_db).toFixed(1)},${yScale(p.observed_ber).toFixed(1)}`)
       .join(" ");
+    const displayName = runDisplayName(run);
     if (obsPts) {
-      dataLayer.appendChild(
-        el("polyline", {
-          points: obsPts,
-          fill: "none",
-          stroke: color,
-          "stroke-width": 2.4,
-        })
-      );
+      const visibleLine = el("polyline", {
+        points: obsPts,
+        fill: "none",
+        stroke: color,
+        "stroke-width": 2.4,
+      });
+      const hitLine = el("polyline", {
+        points: obsPts,
+        fill: "none",
+        stroke: "transparent",
+        "stroke-width": 14,
+        style: "cursor:pointer",
+      });
+      const showLineTip = (evt) => {
+        const rect = chartEl.parentElement.getBoundingClientRect();
+        const svgRect = chartEl.getBoundingClientRect();
+        const svgX = ((evt.clientX - svgRect.left) / svgRect.width) * W;
+        const svgY = ((evt.clientY - svgRect.top) / svgRect.height) * H;
+        const hits = findOverlappingLinesAt(svgX, svgY);
+        const list = hits.length > 0 ? hits : [{ run, color, displayName }];
+
+        visibleLine.setAttribute("stroke-width", "4");
+        tooltipEl.hidden = false;
+        const header =
+          list.length > 1
+            ? `<div style="color:${colors.warn};margin-bottom:4px;">Overlapping curves (${list.length})</div>`
+            : "";
+        tooltipEl.innerHTML =
+          header +
+          list
+            .map(
+              (m) => `
+              <div style="margin-bottom:${list.length > 1 ? "4px" : "0"}">
+                <span style="color:${m.color}">●</span> <strong>${escapeHtml(m.displayName)}</strong>
+                <div style="color:${colors.muted}">${m.run.request.modulation.toUpperCase()} · ${m.run.coding} · ${m.run.channel.toUpperCase()} · seed ${m.run.request.seed} · ${m.color}</div>
+              </div>`
+            )
+            .join("");
+        tooltipEl.style.left = `${Math.min(evt.clientX - rect.left + 12, rect.width - 260)}px`;
+        tooltipEl.style.top = `${Math.max(evt.clientY - rect.top - 10, 8)}px`;
+      };
+      hitLine.addEventListener("mouseenter", showLineTip);
+      hitLine.addEventListener("mousemove", showLineTip);
+      hitLine.addEventListener("mouseleave", () => {
+        visibleLine.setAttribute("stroke-width", "2.4");
+        tooltipEl.hidden = true;
+      });
+      dataLayer.appendChild(visibleLine);
+      dataLayer.appendChild(hitLine);
     }
 
     // Data point circles (concentric minimal style; no glow)
@@ -1144,15 +1395,31 @@ function renderChart(runs) {
       });
       dot.addEventListener("mouseenter", (evt) => {
         const rect = chartEl.parentElement.getBoundingClientRect();
+        const hits = findOverlappingDotsAt(cx, cy);
         tooltipEl.hidden = false;
-        tooltipEl.innerHTML = `
-          <div><strong>${mod.toUpperCase()}</strong> @ ${pt.ebno_db.toFixed(2)} dB</div>
-          <div>Errors: ${pt.error_count.toLocaleString()} / ${pt.bit_count.toLocaleString()}</div>
-          <div>Observed: ${fmtBer(pt.observed_ber)}</div>
-          <div>Theory*: ${fmtBer(pt.theoretical_ber)}</div>
-          ${pt.low_error_warning ? `<div style="color:${colors.warn}">* Low error count</div>` : ""}
-        `;
-        tooltipEl.style.left = `${Math.min(evt.clientX - rect.left + 12, rect.width - 210)}px`;
+        if (hits.length > 1) {
+          tooltipEl.innerHTML =
+            `<div style="color:${colors.warn};margin-bottom:4px;">Overlapping points (${hits.length}) @ ${pt.ebno_db.toFixed(2)} dB</div>` +
+            hits
+              .map(
+                ({ meta, pt: p }) => `
+                <div style="margin-bottom:4px">
+                  <span style="color:${meta.color}">●</span> <strong>${escapeHtml(meta.displayName)}</strong>
+                  <div>Obs: ${fmtBer(p.observed_ber)} · Err: ${p.error_count.toLocaleString()} / ${p.bit_count.toLocaleString()}</div>
+                </div>`
+              )
+              .join("");
+        } else {
+          tooltipEl.innerHTML = `
+            <div><span style="color:${color}">●</span> <strong>${escapeHtml(displayName)}</strong></div>
+            <div>${mod.toUpperCase()} @ ${pt.ebno_db.toFixed(2)} dB · seed ${run.request.seed}</div>
+            <div>Errors: ${pt.error_count.toLocaleString()} / ${pt.bit_count.toLocaleString()}</div>
+            <div>Observed: ${fmtBer(pt.observed_ber)}</div>
+            <div>Theory*: ${fmtBer(pt.theoretical_ber)}</div>
+            ${pt.low_error_warning ? `<div style="color:${colors.warn}">* Low error count</div>` : ""}
+          `;
+        }
+        tooltipEl.style.left = `${Math.min(evt.clientX - rect.left + 12, rect.width - 260)}px`;
         tooltipEl.style.top = `${Math.max(evt.clientY - rect.top - 10, 8)}px`;
       });
       dot.addEventListener("mouseleave", () => {
