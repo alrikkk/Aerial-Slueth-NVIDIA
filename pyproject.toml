@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sionna-link-lab"
-version = "0.1.0"
+version = "0.1.1"
 description = "Reproducible wireless-link BER simulation lab built on Sionna PHY (CPU)."
 readme = "README.md"
 requires-python = ">=3.11"
