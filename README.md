@@ -11,7 +11,29 @@
 
 Runs on CPU on macOS (`alternate_macos`) and supports CUDA/NVIDIA GPUs via an isolated runner on Windows/Linux (`alternate_windows`) or Google Colab.
 
-![Sionna Link Lab AWGN BER Comparison](docs/ber_comparison.png)
+## Quickstart (macOS CPU)
+
+Python 3.12 and Node.js 20+ were used during development. The frontend has no npm dependencies.
+
+```bash
+python3.12 -m venv .venv
+.venv/bin/pip install -e ".[dev]"
+.venv/bin/uvicorn sionna_link_lab.api:app --reload
+```
+
+In a second terminal:
+
+```bash
+cd frontend && npm start
+```
+
+Open `http://127.0.0.1:3000`. OpenAPI docs are at `http://127.0.0.1:8000/docs`. For exact versions tested in this repo, install from `requirements.txt`.
+
+## Preview
+
+![Sionna Link Lab dark-mode dashboard comparing QPSK and 16-QAM over AWGN](docs/dashboard.png)
+
+*Live dark-mode dashboard showing an uncoded QPSK vs. 16-QAM AWGN sweep (`0–8 dB`, `100,000` bits/batch, `seed=42`), saved runs with overlay checkboxes, and `< 100`-error variance warnings at `7–8 dB`. To regenerate the standalone Matplotlib BER plot (`docs/ber_comparison.png`), run `.venv/bin/python scripts/generate_ber_plot.py`.*
 
 ## What is Sionna Link Lab?
 
@@ -58,33 +80,6 @@ Sionna 2.2.1 rejects `device="mps"` (`ValueError: Invalid device: mps`), so `alt
 - `frontend/` — zero-dependency Node.js static server + reverse proxy (`server.js`) and static dashboard (`public/`).
 - `tests/` — `pytest` suite (**34 tests**) covering theory bounds, input limits, SQLite storage, delete/auth API routes, `.env` precedence, concurrency determinism, OFDM/TDL, neural demapper, impairments, plot export, and 5σ checks for QPSK/16-QAM/64-QAM.
 - `aerial-verdict.md` — original hardware feasibility analysis, forum notes, and NVIDIA Aerial/AODT requirements.
-
-## Setup
-
-Python 3.12 and Node.js 20+ were used during development.
-
-```bash
-python3.12 -m venv .venv
-.venv/bin/pip install -e ".[dev]"
-```
-
-For exact versions tested in this repo, use `requirements.txt` instead. The frontend has no npm dependencies.
-
-## Running it
-
-Backend (`127.0.0.1:8000`):
-
-```bash
-.venv/bin/uvicorn sionna_link_lab.api:app --reload
-```
-
-Frontend (`127.0.0.1:3000`):
-
-```bash
-cd frontend && npm start
-```
-
-Open `http://127.0.0.1:3000`. OpenAPI docs are at `http://127.0.0.1:8000/docs`.
 
 ### Optional `.env` configuration
 
