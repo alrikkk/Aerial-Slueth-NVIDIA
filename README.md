@@ -53,10 +53,11 @@ Open `http://127.0.0.1:3000`. OpenAPI docs are at `http://127.0.0.1:8000/docs`. 
 
 | Mode | What it runs | Reference / Output |
 | --- | --- | --- |
-| **Link Sweep** (`POST /api/simulations`) | Uncoded or 5G LDPC (r=1/2, `k=500`, `n=1000`) for QPSK, 16-QAM, and 64-QAM over AWGN or Rayleigh flat fading (perfect CSI). Optional adaptive `target_errors` batching. | Exact closed-form analytical BER, `< 100`-error variance flag, saved to SQLite |
+| **Link Sweep** (`POST /api/simulations`) | Uncoded or 5G LDPC (r=1/2, `k=500`, `n=1000`) for QPSK, 16-QAM, and 64-QAM over AWGN, Rayleigh, or Rician flat fading (perfect CSI). Optional adaptive `target_errors` batching. | Exact/MGF analytical BER, `< 100`-error variance flag, saved to SQLite |
 | **OFDM + 3GPP TDL** (`POST /api/experiments/ofdm`) | 64-subcarrier, 14-symbol NR-like slot over TDL-A/B/C multipath with Kronecker pilots, LMMSE equalization, and perfect CSI or LS estimation. | Simulated BER vs. `Eb/N0` |
 | **Neural Demapper** (`POST /api/experiments/neural-demapper`) | Compact PyTorch MLP trained on-the-fly on AWGN symbols. | Side-by-side BER vs. exact classical APP demapper + parameter count and train time |
-| **RF Impairments** (`POST /api/experiments/impairments`) | Multiplicative phase noise and symmetric uniform mid-rise I/Q ADC quantization. | Ideal vs. impaired BER curve |
+| **RF Impairments** (`POST /api/experiments/impairments`) | Multiplicative phase noise and symmetric uniform mid-rise I/Q ADC quantization. | Ideal vs. impaired BER curve + 400-sample I/Q constellation scatter plot |
+| **2×2 MIMO** (`POST /api/experiments/mimo`) | 2×2 Alamouti STBC with MRC combining at equal total `Eb/N0`. | SISO Rayleigh vs. 2×2 Alamouti BER curve |
 | **Dashboard Tools** | Interactive log-scale SVG chart (scroll zoom, drag pan, double-click reset), light/dark mode, **Compare QPSK vs 16-QAM**, **Compare LDPC vs Uncoded**, **Overlay** any saved runs, CSV/JSON export, and delete saved runs. | Zero npm dependencies |
 | **Optional RT Experiment** | Standalone Apple Silicon smoke test in `experiments/sionna_rt_llvm_demo.py` using Mitsuba/Dr.Jit's CPU LLVM backend. | Kept out of the main `sionna-no-rt` install |
 
@@ -78,7 +79,7 @@ Sionna 2.2.1 rejects `device="mps"` (`ValueError: Invalid device: mps`), so `alt
 - **`alternate_windows`** — adds isolated `gpu_runner.py` (`probe_nvidia_environment`, `run_gpu_simulation`, `run_with_fallback`) and `windows_gpu_setup.md` without modifying the CPU simulator.
 - `backend/sionna_link_lab/` — FastAPI app, simulation modules, exact analytical BER formulas, lazy SQLite store, Matplotlib PNG export, and CLI.
 - `frontend/` — zero-dependency Node.js static server + reverse proxy (`server.js`) and static dashboard (`public/`).
-- `tests/` — `pytest` suite (**34 tests**) covering theory bounds, input limits, SQLite storage, delete/auth API routes, `.env` precedence, concurrency determinism, OFDM/TDL, neural demapper, impairments, plot export, and 5σ checks for QPSK/16-QAM/64-QAM.
+- `tests/` — `pytest` suite (**37 tests**) covering theory bounds, input limits, SQLite storage, delete/auth API routes, `.env` precedence, concurrency determinism, OFDM/TDL, neural demapper, impairments, 2×2 Alamouti MIMO, plot export, and 5σ checks for QPSK/16-QAM/64-QAM across AWGN, Rayleigh, and Rician.
 - `aerial-verdict.md` — original hardware feasibility analysis, forum notes, and NVIDIA Aerial/AODT requirements.
 
 ### Optional `.env` configuration
@@ -117,13 +118,15 @@ Use `--no-save` to skip SQLite, or `--json` for raw JSON output.
 | `DELETE` | `/api/simulations/{run_id}` | Delete a saved run (`204` or `404`) |
 | `POST` | `/api/experiments/ofdm` | OFDM + 3GPP TDL-A/B/C multipath sweep |
 | `POST` | `/api/experiments/neural-demapper` | Train and benchmark compact MLP vs. classical APP demapper |
-| `POST` | `/api/experiments/impairments` | Ideal vs. phase-noise / ADC-quantized BER |
+| `POST` | `/api/experiments/impairments` | Ideal vs. phase-noise / ADC-quantized BER + 400-sample I/Q constellation |
+| `POST` | `/api/experiments/mimo` | SISO Rayleigh vs. 2×2 Alamouti STBC diversity sweep |
 
 Link sweep input bounds (`models.py`):
 
 - `modulation`: `qpsk`, `16qam`, or `64qam`
 - `coding`: `uncoded` or `ldpc` (5G LDPC, `k=500`, `n=1000`, rate `1/2`)
-- `channel`: `awgn` or `rayleigh` (flat fading with perfect CSI)
+- `channel`: `awgn`, `rayleigh`, or `rician` (flat fading with perfect CSI)
+- `rician_k_db` (optional): `-10` to `30` dB (default `6.0`, used when `channel="rician"`)
 - `ebno_db_start` / `ebno_db_stop`: `-10` to `30` dB (max 41 points, step `0.1` to `10`)
 - `bit_count`: `1,000` to `1,000,000` (multiple of bits/symbol for `uncoded`, multiple of `500` for `ldpc`)
 - `target_errors` (optional): `1` to `10,000` (accumulates batches up to `max_bits`, max `5,000,000`)
