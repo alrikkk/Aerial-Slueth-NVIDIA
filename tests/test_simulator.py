@@ -163,3 +163,21 @@ def test_64qam_matches_theory_awgn_and_rayleigh() -> None:
         for pt in run.points:
             assert abs(pt.observed_ber - pt.theoretical_ber) < 5 * pt.theoretical_sigma
         assert run.points[-1].observed_ber < run.points[0].observed_ber
+
+
+def test_rician_qpsk_matches_theory() -> None:
+    req = SimulationRequest(
+        modulation="qpsk",
+        channel="rician",
+        rician_k_db=6.0,
+        ebno_db_start=0.0,
+        ebno_db_stop=8.0,
+        ebno_db_step=4.0,
+        bit_count=100_000,
+        seed=42,
+    )
+    run = run_simulation(req)
+    assert run.channel == "rician"
+    for pt in run.points:
+        assert abs(pt.observed_ber - pt.theoretical_ber) < 5 * pt.theoretical_sigma
+    assert run.points[-1].observed_ber < run.points[0].observed_ber
