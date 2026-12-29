@@ -11,6 +11,10 @@ const formEl = document.getElementById("sim-form");
 const ofdmFormEl = document.getElementById("ofdm-form");
 const neuralFormEl = document.getElementById("neural-form");
 const impairmentsFormEl = document.getElementById("impairments-form");
+const mimoFormEl = document.getElementById("mimo-form");
+const constellationCardEl = document.getElementById("constellation-card");
+const constellationChartEl = document.getElementById("constellation-chart");
+const constellationMetaEl = document.getElementById("constellation-meta");
 const modeTabs = document.querySelectorAll(".mode-tab");
 const modePanels = document.querySelectorAll(".mode-panel");
 const runBtn = document.getElementById("run-btn");
@@ -641,6 +645,123 @@ async function handleImpairmentsSubmit(event) {
       <span class="legend-item"><span class="swatch" style="background:var(--qpsk)"></span>Ideal AWGN</span>
       <span class="legend-item"><span class="swatch" style="background:var(--qam16)"></span>Impaired</span>
     `;
+    renderConstellation(res.constellation || [], res.constellation_ebno_db, tags.join(", "));
+  } catch (err) {
+    showFormError(err.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function renderConstellation(samples, ebnoDb, label) {
+  if (!samples.length) {
+    constellationCardEl.hidden = true;
+    return;
+  }
+  constellationCardEl.hidden = false;
+  constellationMetaEl.textContent = `${samples.length} impaired I/Q samples @ ${ebnoDb} dB${label ? ` (${label})` : ""}`;
+  constellationChartEl.innerHTML = "";
+  const colors = getThemeColors();
+
+  const W = 360;
+  const H = 320;
+  const cx = W / 2;
+  const cy = H / 2;
+  const maxVal = Math.max(
+    1.5,
+    ...samples.map((p) => Math.max(Math.abs(p.i), Math.abs(p.q)))
+  ) * 1.1;
+  const scale = (Math.min(W, H) / 2 - 28) / maxVal;
+
+  constellationChartEl.appendChild(
+    el("line", { x1: 24, x2: W - 24, y1: cy, y2: cy, stroke: colors.axis, "stroke-width": 1 })
+  );
+  constellationChartEl.appendChild(
+    el("line", { x1: cx, x2: cx, y1: 18, y2: H - 18, stroke: colors.axis, "stroke-width": 1 })
+  );
+  constellationChartEl.appendChild(
+    el("text", { x: W - 22, y: cy - 6, fill: colors.muted, "font-size": 10, "text-anchor": "end" }, "I")
+  );
+  constellationChartEl.appendChild(
+    el("text", { x: cx + 6, y: 24, fill: colors.muted, "font-size": 10 }, "Q")
+  );
+  for (const pt of samples) {
+    constellationChartEl.appendChild(
+      el("circle", {
+        cx: cx + pt.i * scale,
+        cy: cy - pt.q * scale,
+        r: 2.3,
+        fill: colors["16qam"],
+        opacity: 0.72,
+      })
+    );
+  }
+}
+
+async function handleMimoSubmit(event) {
+  event.preventDefault();
+  showFormError("");
+  const btn = mimoFormEl.querySelector("button[type=submit]");
+  btn.disabled = true;
+  try {
+    const fd = new FormData(mimoFormEl);
+    const payload = {
+      modulation: String(fd.get("modulation")),
+      ebno_db_start: Number(fd.get("ebno_db_start")),
+      ebno_db_stop: Number(fd.get("ebno_db_stop")),
+      ebno_db_step: Number(fd.get("ebno_db_step")),
+      bit_count: Number(fd.get("bit_count")),
+      seed: Number(fd.get("seed")),
+    };
+    const res = await apiJson("/api/experiments/mimo", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const sisoRun = makeSyntheticRun(
+      "siso",
+      res.modulation,
+      "uncoded",
+      "rayleigh",
+      res.seed,
+      res.runtime_seconds,
+      "SISO Rayleigh",
+      res.points.map((p) => ({
+        ebno_db: p.ebno_db,
+        bit_count: res.bit_count,
+        error_count: Math.round(p.siso_ber * res.bit_count),
+        observed_ber: p.siso_ber,
+        theoretical_ber: 0,
+        theoretical_sigma: 0,
+        low_error_warning: null,
+      }))
+    );
+    const mimoRun = makeSyntheticRun(
+      "alamouti-2x2",
+      res.modulation,
+      "ldpc",
+      "rayleigh",
+      res.seed,
+      res.runtime_seconds,
+      "2x2 Alamouti STBC",
+      res.points.map((p) => ({
+        ebno_db: p.ebno_db,
+        bit_count: res.bit_count,
+        error_count: Math.round(p.alamouti_2x2_ber * res.bit_count),
+        observed_ber: p.alamouti_2x2_ber,
+        theoretical_ber: 0,
+        theoretical_sigma: 0,
+        low_error_warning: null,
+      }))
+    );
+    activeRunId = null;
+    renderRuns([sisoRun, mimoRun]);
+    chartTitleEl.textContent = `${res.modulation.toUpperCase()} — SISO Rayleigh vs. 2×2 Alamouti STBC`;
+    chartMetaEl.textContent = `${res.bit_count.toLocaleString()} bits/point · seed ${res.seed} · ${res.runtime_seconds.toFixed(3)}s on CPU`;
+    chartLegendEl.innerHTML = `
+      <span class="legend-item"><span class="swatch" style="background:var(--qpsk)"></span>SISO Rayleigh</span>
+      <span class="legend-item"><span class="swatch" style="background:var(--qam16)"></span>2×2 Alamouti STBC</span>
+    `;
   } catch (err) {
     showFormError(err.message);
   } finally {
@@ -650,6 +771,7 @@ async function handleImpairmentsSubmit(event) {
 
 function renderRuns(runs) {
   if (!runs.length) return;
+  constellationCardEl.hidden = true;
   currentRuns = runs;
   fullView = computeFullView(runs);
   view = { ...fullView };
@@ -1129,6 +1251,7 @@ formEl.addEventListener("submit", handleRunSubmit);
 ofdmFormEl.addEventListener("submit", handleOfdmSubmit);
 neuralFormEl.addEventListener("submit", handleNeuralSubmit);
 impairmentsFormEl.addEventListener("submit", handleImpairmentsSubmit);
+mimoFormEl.addEventListener("submit", handleMimoSubmit);
 compareBtn.addEventListener("click", handleCompare);
 compareLdpcBtn.addEventListener("click", handleCompareLdpc);
 overlayRunsBtn.addEventListener("click", handleOverlaySelected);
