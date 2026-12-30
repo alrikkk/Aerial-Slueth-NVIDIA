@@ -112,6 +112,7 @@ def _save_experiment_run(
     seed: int,
     runtime_seconds: float,
     points: list[SweepPoint],
+    extra_metadata: dict[str, str] | None = None,
 ) -> SimulationRun:
     # Clamp bit_count for the embedded SimulationRequest summary record.
     safe_bits = max(1_000, min(bit_count, 1_000_000))
@@ -126,6 +127,9 @@ def _save_experiment_run(
         seed=seed,
         label=label,
     )
+    versions = collect_package_versions()
+    if extra_metadata:
+        versions.update(extra_metadata)
     run = SimulationRun(
         id=str(uuid.uuid4()),
         created_at=datetime.now(timezone.utc),
@@ -136,7 +140,7 @@ def _save_experiment_run(
         device="cpu",
         request=req,
         points=points,
-        package_versions=collect_package_versions(),
+        package_versions=versions,
         runtime_seconds=runtime_seconds,
         warnings=[p.low_error_warning for p in points if p.low_error_warning],
     )
@@ -270,6 +274,13 @@ def create_app(
             bit_count=res.points[0].bit_count if res.points else 12_000,
             seed=request.seed,
             runtime_seconds=res.runtime_seconds,
+            extra_metadata={
+                "experiment": "ofdm",
+                "tdl_model": request.tdl_model,
+                "delay_spread_ns": str(request.delay_spread_ns),
+                "batch_size": str(request.batch_size),
+                "perfect_csi": str(request.perfect_csi).lower(),
+            },
             points=[
                 SweepPoint(
                     ebno_db=p.ebno_db,
@@ -314,6 +325,12 @@ def create_app(
             bit_count=request.eval_bits,
             seed=request.seed,
             runtime_seconds=res.train_seconds,
+            extra_metadata={
+                "experiment": "neural-demapper",
+                "train_steps": str(request.train_steps),
+                "parameter_count": str(res.parameter_count),
+                "eval_bits": str(request.eval_bits),
+            },
             points=[
                 SweepPoint(
                     ebno_db=p.ebno_db,
@@ -364,6 +381,11 @@ def create_app(
             bit_count=request.bit_count,
             seed=request.seed,
             runtime_seconds=0.0,
+            extra_metadata={
+                "experiment": "rf-impairments",
+                "phase_noise_std_rad": str(request.phase_noise_std_rad),
+                "adc_bits": str(request.adc_bits) if request.adc_bits is not None else "none",
+            },
             points=[
                 SweepPoint(
                     ebno_db=p.ebno_db,
@@ -413,6 +435,10 @@ def create_app(
             bit_count=request.bit_count,
             seed=request.seed,
             runtime_seconds=res.runtime_seconds,
+            extra_metadata={
+                "experiment": "mimo",
+                "scheme": "alamouti-2x2",
+            },
             points=[
                 SweepPoint(
                     ebno_db=p.ebno_db,
