@@ -205,3 +205,8 @@ def test_experiment_endpoints_smoke(tmp_path: Path) -> None:
     )
     assert mimo.status_code == 200
     assert len(mimo.json()["points"]) == 2
+
+    # All 4 experiments are now persisted in SQLite and listed under /api/simulations.
+    saved_ids = {row["id"] for row in client.get("/api/simulations").json()}
+    for resp in (ofdm, neural, imp, mimo):
+        assert resp.json()["run_id"] in saved_ids
