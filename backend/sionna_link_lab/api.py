@@ -5,9 +5,11 @@
 from __future__ import annotations
 
 from dataclasses import asdict
+from datetime import datetime, timezone
 import os
 from pathlib import Path
 from typing import Callable, Literal
+import uuid
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
@@ -27,10 +29,11 @@ from sionna_link_lab.models import (
     SimulationRequest,
     SimulationRun,
     SimulationSummary,
+    SweepPoint,
 )
 from sionna_link_lab.neural_demapper import benchmark_neural_demapper
 from sionna_link_lab.ofdm import TdlModel, run_ofdm_tdl_sweep
-from sionna_link_lab.simulator import run_simulation
+from sionna_link_lab.simulator import collect_package_versions, run_simulation
 from sionna_link_lab.storage import RunStore
 
 RunnerFn = Callable[[SimulationRequest], SimulationRun]
@@ -94,6 +97,50 @@ def _sweep_values(start: float, stop: float, step: float) -> list[float]:
         raise HTTPException(status_code=422, detail="Experiment sweep limited to 25 Eb/N0 points.")
     vals = [round(start + i * step, 4) for i in range(count)]
     return [v for v in vals if v <= stop + 1e-9] or [round(start, 4)]
+
+
+def _save_experiment_run(
+    run_store: RunStore,
+    *,
+    modulation: Modulation,
+    channel_tag: str,
+    label: str,
+    ebno_db_start: float,
+    ebno_db_stop: float,
+    ebno_db_step: float,
+    bit_count: int,
+    seed: int,
+    runtime_seconds: float,
+    points: list[SweepPoint],
+) -> SimulationRun:
+    # Clamp bit_count for the embedded SimulationRequest summary record.
+    safe_bits = max(1_000, min(bit_count, 1_000_000))
+    req = SimulationRequest(
+        modulation=modulation,
+        coding="uncoded",
+        channel="awgn",
+        ebno_db_start=ebno_db_start,
+        ebno_db_stop=ebno_db_stop,
+        ebno_db_step=max(0.1, ebno_db_step),
+        bit_count=safe_bits - (safe_bits % 6),
+        seed=seed,
+        label=label,
+    )
+    run = SimulationRun(
+        id=str(uuid.uuid4()),
+        created_at=datetime.now(timezone.utc),
+        label=label,
+        coding="uncoded",
+        coderate=1.0,
+        channel=channel_tag,
+        device="cpu",
+        request=req,
+        points=points,
+        package_versions=collect_package_versions(),
+        runtime_seconds=runtime_seconds,
+        warnings=[p.low_error_warning for p in points if p.low_error_warning],
+    )
+    return run_store.save(run)
 
 
 def create_app(
@@ -198,7 +245,10 @@ def create_app(
             raise HTTPException(status_code=404, detail=f"Simulation run '{run_id}' not found.")
 
     @app.post("/api/experiments/ofdm", dependencies=[Depends(require_api_key)])
-    def run_ofdm_experiment(request: OfdmRequest) -> dict[str, object]:
+    def run_ofdm_experiment(
+        request: OfdmRequest,
+        run_store: RunStore = Depends(get_store),
+    ) -> dict[str, object]:
         ebnos = _sweep_values(request.ebno_db_start, request.ebno_db_stop, request.ebno_db_step)
         res = run_ofdm_tdl_sweep(
             modulation=request.modulation,
@@ -209,10 +259,39 @@ def create_app(
             perfect_csi=request.perfect_csi,
             seed=request.seed,
         )
-        return asdict(res)
+        saved = _save_experiment_run(
+            run_store,
+            modulation=request.modulation,
+            channel_tag=f"tdl-{request.tdl_model.lower()}",
+            label=f"OFDM TDL-{request.tdl_model} ({'CSI' if request.perfect_csi else 'LS'})",
+            ebno_db_start=request.ebno_db_start,
+            ebno_db_stop=request.ebno_db_stop,
+            ebno_db_step=request.ebno_db_step,
+            bit_count=res.points[0].bit_count if res.points else 12_000,
+            seed=request.seed,
+            runtime_seconds=res.runtime_seconds,
+            points=[
+                SweepPoint(
+                    ebno_db=p.ebno_db,
+                    bit_count=p.bit_count,
+                    error_count=p.error_count,
+                    observed_ber=p.ber,
+                    theoretical_ber=0.0,
+                    theoretical_sigma=0.0,
+                    low_error_warning="low errors (< 100)" if p.error_count < 100 else None,
+                )
+                for p in res.points
+            ],
+        )
+        payload = asdict(res)
+        payload["run_id"] = saved.id
+        return payload
 
     @app.post("/api/experiments/neural-demapper", dependencies=[Depends(require_api_key)])
-    def run_neural_demapper_experiment(request: NeuralDemapperRequest) -> dict[str, object]:
+    def run_neural_demapper_experiment(
+        request: NeuralDemapperRequest,
+        run_store: RunStore = Depends(get_store),
+    ) -> dict[str, object]:
         ebnos = _sweep_values(request.ebno_db_start, request.ebno_db_stop, request.ebno_db_step)
         try:
             res = benchmark_neural_demapper(
@@ -224,10 +303,38 @@ def create_app(
             )
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-        return asdict(res)
+        saved = _save_experiment_run(
+            run_store,
+            modulation=request.modulation,
+            channel_tag="neural-mlp",
+            label=f"Neural MLP ({res.parameter_count}p)",
+            ebno_db_start=request.ebno_db_start,
+            ebno_db_stop=request.ebno_db_stop,
+            ebno_db_step=request.ebno_db_step,
+            bit_count=request.eval_bits,
+            seed=request.seed,
+            runtime_seconds=res.train_seconds,
+            points=[
+                SweepPoint(
+                    ebno_db=p.ebno_db,
+                    bit_count=request.eval_bits,
+                    error_count=int(round(p.neural_ber * request.eval_bits)),
+                    observed_ber=p.neural_ber,
+                    theoretical_ber=p.classical_ber,
+                    theoretical_sigma=0.0,
+                )
+                for p in res.points
+            ],
+        )
+        payload = asdict(res)
+        payload["run_id"] = saved.id
+        return payload
 
     @app.post("/api/experiments/impairments", dependencies=[Depends(require_api_key)])
-    def run_impairments_experiment(request: ImpairmentsRequest) -> dict[str, object]:
+    def run_impairments_experiment(
+        request: ImpairmentsRequest,
+        run_store: RunStore = Depends(get_store),
+    ) -> dict[str, object]:
         ebnos = _sweep_values(request.ebno_db_start, request.ebno_db_stop, request.ebno_db_step)
         try:
             pts, constellation = compare_impairments_with_constellation(
@@ -241,7 +348,36 @@ def create_app(
             )
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+        tags = []
+        if request.phase_noise_std_rad > 0:
+            tags.append(f"pn={request.phase_noise_std_rad}")
+        if request.adc_bits is not None:
+            tags.append(f"{request.adc_bits}b-adc")
+        saved = _save_experiment_run(
+            run_store,
+            modulation=request.modulation,
+            channel_tag="rf-impaired",
+            label=f"RF ({', '.join(tags) or 'ideal'})",
+            ebno_db_start=request.ebno_db_start,
+            ebno_db_stop=request.ebno_db_stop,
+            ebno_db_step=request.ebno_db_step,
+            bit_count=request.bit_count,
+            seed=request.seed,
+            runtime_seconds=0.0,
+            points=[
+                SweepPoint(
+                    ebno_db=p.ebno_db,
+                    bit_count=request.bit_count,
+                    error_count=int(round(p.impaired_ber * request.bit_count)),
+                    observed_ber=p.impaired_ber,
+                    theoretical_ber=p.ideal_ber,
+                    theoretical_sigma=0.0,
+                )
+                for p in pts
+            ],
+        )
         return {
+            "run_id": saved.id,
             "modulation": request.modulation,
             "phase_noise_std_rad": request.phase_noise_std_rad,
             "adc_bits": request.adc_bits,
@@ -252,7 +388,10 @@ def create_app(
         }
 
     @app.post("/api/experiments/mimo", dependencies=[Depends(require_api_key)])
-    def run_mimo_experiment(request: MimoRequest) -> dict[str, object]:
+    def run_mimo_experiment(
+        request: MimoRequest,
+        run_store: RunStore = Depends(get_store),
+    ) -> dict[str, object]:
         ebnos = _sweep_values(request.ebno_db_start, request.ebno_db_stop, request.ebno_db_step)
         try:
             res = run_alamouti_2x2_sweep(
@@ -263,7 +402,32 @@ def create_app(
             )
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-        return asdict(res)
+        saved = _save_experiment_run(
+            run_store,
+            modulation=request.modulation,
+            channel_tag="mimo-2x2",
+            label="2x2 Alamouti STBC",
+            ebno_db_start=request.ebno_db_start,
+            ebno_db_stop=request.ebno_db_stop,
+            ebno_db_step=request.ebno_db_step,
+            bit_count=request.bit_count,
+            seed=request.seed,
+            runtime_seconds=res.runtime_seconds,
+            points=[
+                SweepPoint(
+                    ebno_db=p.ebno_db,
+                    bit_count=request.bit_count,
+                    error_count=int(round(p.alamouti_2x2_ber * request.bit_count)),
+                    observed_ber=p.alamouti_2x2_ber,
+                    theoretical_ber=p.siso_ber,
+                    theoretical_sigma=0.0,
+                )
+                for p in res.points
+            ],
+        )
+        payload = asdict(res)
+        payload["run_id"] = saved.id
+        return payload
 
     return app
 
