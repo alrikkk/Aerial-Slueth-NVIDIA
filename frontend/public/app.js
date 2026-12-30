@@ -615,9 +615,10 @@ async function handleOfdmSubmit(event) {
         low_error_warning: p.error_count < 100 ? "low errors" : null,
       }))
     );
-    activeRunId = null;
+    activeRunId = res.run_id || null;
     renderRuns([run]);
     chartTitleEl.textContent = `${res.modulation.toUpperCase()} — OFDM + 3GPP TDL-${res.tdl_model} (${res.perfect_csi ? "Perfect CSI" : "LS Estimator"})`;
+    await loadRunsList();
   } catch (err) {
     showFormError(err.message);
   } finally {
@@ -682,7 +683,7 @@ async function handleNeuralSubmit(event) {
         low_error_warning: null,
       }))
     );
-    activeRunId = null;
+    activeRunId = res.run_id || null;
     renderRuns([clsRun, nnRun]);
     chartTitleEl.textContent = `${res.modulation.toUpperCase()} — Classical APP vs. Neural Demapper (${res.parameter_count} params)`;
     chartMetaEl.textContent = `Trained in ${res.train_seconds.toFixed(2)}s · ${payload.eval_bits.toLocaleString()} eval bits/point · CPU`;
@@ -690,6 +691,7 @@ async function handleNeuralSubmit(event) {
       <span class="legend-item"><span class="swatch" style="background:var(--qpsk)"></span>Classical APP</span>
       <span class="legend-item"><span class="swatch" style="background:var(--qam16)"></span>Neural MLP</span>
     `;
+    await loadRunsList();
   } catch (err) {
     showFormError(err.message);
   } finally {
@@ -756,7 +758,7 @@ async function handleImpairmentsSubmit(event) {
         low_error_warning: null,
       }))
     );
-    activeRunId = null;
+    activeRunId = res.run_id || null;
     renderRuns([idealRun, impRun]);
     const tags = [];
     if (res.phase_noise_std_rad > 0) tags.push(`phase noise ${res.phase_noise_std_rad} rad`);
@@ -767,6 +769,7 @@ async function handleImpairmentsSubmit(event) {
       <span class="legend-item"><span class="swatch" style="background:var(--qam16)"></span>Impaired</span>
     `;
     renderConstellation(res.constellation || [], res.constellation_ebno_db, tags.join(", "));
+    await loadRunsList();
   } catch (err) {
     showFormError(err.message);
   } finally {
@@ -875,7 +878,7 @@ async function handleMimoSubmit(event) {
         low_error_warning: null,
       }))
     );
-    activeRunId = null;
+    activeRunId = res.run_id || null;
     renderRuns([sisoRun, mimoRun]);
     chartTitleEl.textContent = `${res.modulation.toUpperCase()} — SISO Rayleigh vs. 2×2 Alamouti STBC`;
     chartMetaEl.textContent = `${res.bit_count.toLocaleString()} bits/point · seed ${res.seed} · ${res.runtime_seconds.toFixed(3)}s on CPU`;
@@ -883,6 +886,7 @@ async function handleMimoSubmit(event) {
       <span class="legend-item"><span class="swatch" style="background:var(--qpsk)"></span>SISO Rayleigh</span>
       <span class="legend-item"><span class="swatch" style="background:var(--qam16)"></span>2×2 Alamouti STBC</span>
     `;
+    await loadRunsList();
   } catch (err) {
     showFormError(err.message);
   } finally {
