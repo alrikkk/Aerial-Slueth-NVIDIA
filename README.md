@@ -55,12 +55,12 @@ Open `http://127.0.0.1:3000`. OpenAPI docs are at `http://127.0.0.1:8000/docs`. 
 
 | Mode | What it runs | Reference / Output |
 | --- | --- | --- |
-| **Link Sweep** (`POST /api/simulations`) | Uncoded or 5G LDPC (r=1/2, `k=500`, `n=1000`) for QPSK, 16-QAM, and 64-QAM over AWGN, Rayleigh, or Rician flat fading (perfect CSI). Optional adaptive `target_errors` batching. | Exact/MGF analytical BER, `< 100`-error variance flag, saved to SQLite |
+| **Link Sweep** (`POST /api/simulations`) | Uncoded or 5G LDPC (`k=500`, `r=1/2, 2/3, 3/4, 5/6`) with BLER/FER tracking for QPSK, 16-QAM, and 64-QAM over AWGN, Rayleigh, or Rician flat fading (perfect CSI). Optional adaptive `target_errors` batching. | Exact/MGF analytical BER, 95% Wilson CIs, `< 100`-error variance flag, `git_sha` provenance, saved to SQLite |
 | **OFDM + 3GPP TDL** (`POST /api/experiments/ofdm`) | 64-subcarrier, 14-symbol NR-like slot over TDL-A/B/C multipath with Kronecker pilots, LMMSE equalization, and perfect CSI or LS estimation. | Simulated BER vs. `Eb/N0` |
 | **Neural Demapper** (`POST /api/experiments/neural-demapper`) | Compact PyTorch MLP trained on-the-fly on AWGN symbols. | Side-by-side BER vs. exact classical APP demapper + parameter count and train time |
 | **RF Impairments** (`POST /api/experiments/impairments`) | Multiplicative phase noise and symmetric uniform mid-rise I/Q ADC quantization. | Ideal vs. impaired BER curve + 400-sample I/Q constellation scatter plot |
 | **2×2 MIMO** (`POST /api/experiments/mimo`) | 2×2 Alamouti STBC with MRC combining at equal total `Eb/N0`. | SISO Rayleigh vs. 2×2 Alamouti BER curve |
-| **Dashboard Tools** | Interactive log-scale SVG chart (scroll zoom, drag pan, double-click reset), light/dark mode, **Compare QPSK vs 16-QAM**, **Compare LDPC vs Uncoded**, **Overlay** any saved runs, CSV/JSON export, and delete saved runs. | Zero npm dependencies |
+| **Dashboard Tools** | Interactive log-scale SVG chart (scroll zoom, drag pan, double-click reset, 95% Wilson CI whiskers), light/dark mode, **Compare QPSK vs 16-QAM**, **Compare LDPC vs Uncoded**, **Overlay** any saved runs, **Load into form**, **CSV/JSON/SVG/2× PNG/Copy LaTeX** export, and delete saved runs. | Zero npm dependencies, CSP + security headers, 1 MB body cap & timeout |
 | **Optional RT Experiment** | Standalone Apple Silicon smoke test in `experiments/sionna_rt_llvm_demo.py` using Mitsuba/Dr.Jit's CPU LLVM backend. | Kept out of the main `sionna-no-rt` install |
 
 ## Measured M5 CPU timing
@@ -81,7 +81,7 @@ Sionna 2.2.1 rejects `device="mps"` (`ValueError: Invalid device: mps`), so `alt
 - **`alternate_windows`** — adds isolated `gpu_runner.py` (`probe_nvidia_environment`, `run_gpu_simulation`, `run_with_fallback`) and `windows_gpu_setup.md` without modifying the CPU simulator.
 - `backend/sionna_link_lab/` — FastAPI app, simulation modules, exact analytical BER formulas, lazy SQLite store, Matplotlib PNG export, and CLI.
 - `frontend/` — zero-dependency Node.js static server + reverse proxy (`server.js`) and static dashboard (`public/`).
-- `tests/` — `pytest` suite (**37 tests**) covering theory bounds, input limits, SQLite storage, delete/auth API routes, `.env` precedence, concurrency determinism, OFDM/TDL, neural demapper, impairments, 2×2 Alamouti MIMO, plot export, and 5σ checks for QPSK/16-QAM/64-QAM across AWGN, Rayleigh, and Rician.
+- `tests/` — `pytest` suite (**38 tests**) covering theory bounds, input limits, SQLite storage, delete/auth API routes, `.env` precedence, concurrency determinism, LDPC BLER & code-rate sweeps, OFDM/TDL, neural demapper, impairments, 2×2 Alamouti MIMO, plot export, and 5σ checks for QPSK/16-QAM/64-QAM across AWGN, Rayleigh, and Rician.
 - `aerial-verdict.md` — original hardware feasibility analysis, forum notes, and NVIDIA Aerial/AODT requirements.
 
 ### Optional `.env` configuration
@@ -126,7 +126,7 @@ Use `--no-save` to skip SQLite, or `--json` for raw JSON output.
 Link sweep input bounds (`models.py`):
 
 - `modulation`: `qpsk`, `16qam`, or `64qam`
-- `coding`: `uncoded` or `ldpc` (5G LDPC, `k=500`, `n=1000`, rate `1/2`)
+- `coding`: `uncoded` or `ldpc` (5G LDPC, `k=500`, optional `code_rate` in `0.2–0.95`, default `0.5`)
 - `channel`: `awgn`, `rayleigh`, or `rician` (flat fading with perfect CSI)
 - `rician_k_db` (optional): `-10` to `30` dB (default `6.0`, used when `channel="rician"`)
 - `ebno_db_start` / `ebno_db_stop`: `-10` to `30` dB (max 41 points, step `0.1` to `10`)
@@ -149,7 +149,7 @@ GitHub Actions (`.github/workflows/ci.yml`) runs both checks on every push and p
 2. In the **Link** tab, use the defaults (`0` to `8` dB, step `1`, `100,000` bits, seed `42`) and click **Run Simulation**.
 3. Use **Compare QPSK vs 16-QAM** or **Compare LDPC vs Uncoded**, or check any 2+ entries in **Saved Runs** and click **Overlay**.
 4. Switch tabs to try **OFDM** (TDL-A/B/C), **Neural** (MLP vs. classical APP), and **RF** (phase noise / ADC quantization).
-5. Scroll to zoom, drag to pan, double-click or press **Reset** to zoom out, and export results as **CSV** or **JSON**.
+5. Scroll to zoom, drag to pan, double-click or press **Reset** to zoom out, use **Load into form** to clone any saved run, and export results as **CSV**, **JSON**, **SVG**, **PNG**, or **Copy LaTeX**.
 
 ## Limitations
 
