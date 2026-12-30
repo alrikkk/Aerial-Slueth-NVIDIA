@@ -23,6 +23,9 @@ const compareLdpcBtn = document.getElementById("compare-ldpc-btn");
 const overlayRunsBtn = document.getElementById("overlay-runs-btn");
 const exportCsvBtn = document.getElementById("export-csv-btn");
 const exportJsonBtn = document.getElementById("export-json-btn");
+const exportSvgBtn = document.getElementById("export-svg-btn");
+const exportPngBtn = document.getElementById("export-png-btn");
+const copyLatexBtn = document.getElementById("copy-latex-btn");
 const deleteRunBtn = document.getElementById("delete-run-btn");
 const refreshRunsBtn = document.getElementById("refresh-runs-btn");
 const formErrorEl = document.getElementById("form-error");
@@ -435,6 +438,114 @@ function handleExportJson() {
   const payload = currentRuns.length === 1 ? currentRuns[0] : currentRuns;
   const name = `sionna-run-${currentRuns[0].id.slice(0, 8)}.json`;
   downloadBlob(name, JSON.stringify(payload, null, 2), "application/json");
+}
+
+function serializeChartSvg() {
+  const clone = chartEl.cloneNode(true);
+  clone.setAttribute("xmlns", SVG_NS);
+  clone.setAttribute("width", String(CHART_W));
+  clone.setAttribute("height", String(CHART_H));
+  clone.setAttribute("font-family", "-apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif");
+  const colors = getThemeColors();
+  const bg = document.createElementNS(SVG_NS, "rect");
+  bg.setAttribute("x", "0");
+  bg.setAttribute("y", "0");
+  bg.setAttribute("width", String(CHART_W));
+  bg.setAttribute("height", String(CHART_H));
+  bg.setAttribute("fill", colors.chartBg);
+  clone.insertBefore(bg, clone.firstChild);
+  return new XMLSerializer().serializeToString(clone);
+}
+
+function handleExportSvg() {
+  if (!currentRuns.length) return;
+  const svgStr = serializeChartSvg();
+  const name = `sionna-ber-${currentRuns[0].id.slice(0, 8)}.svg`;
+  downloadBlob(name, svgStr, "image/svg+xml;charset=utf-8");
+}
+
+function handleExportPng() {
+  if (!currentRuns.length) return;
+  const svgStr = serializeChartSvg();
+  const svgBlob = new Blob([svgStr], { type: "image/svg+xml;charset=utf-8" });
+  const url = URL.createObjectURL(svgBlob);
+  const img = new Image();
+  img.onload = () => {
+    const scale = 2;
+    const canvas = document.createElement("canvas");
+    canvas.width = CHART_W * scale;
+    canvas.height = CHART_H * scale;
+    const ctx = canvas.getContext("2d");
+    ctx.scale(scale, scale);
+    ctx.drawImage(img, 0, 0, CHART_W, CHART_H);
+    URL.revokeObjectURL(url);
+    canvas.toBlob((blob) => {
+      if (!blob) return;
+      const pngUrl = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = pngUrl;
+      a.download = `sionna-ber-${currentRuns[0].id.slice(0, 8)}.png`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(pngUrl);
+    }, "image/png");
+  };
+  img.onerror = () => {
+    URL.revokeObjectURL(url);
+    showFormError("Failed to export PNG from SVG chart.");
+  };
+  img.src = url;
+}
+
+function latexEscape(str) {
+  return String(str).replace(/[\\&%$#_{}]/g, (ch) => `\\${ch}`);
+}
+
+function buildLatexTable(runs) {
+  const first = runs[0];
+  const caption =
+    runs.length === 1
+      ? `BER vs. $E_b/N_0$ for ${latexEscape(first.request.modulation.toUpperCase())} (${latexEscape(first.coding)}, ${latexEscape(first.channel.toUpperCase())}, seed=${first.request.seed}).`
+      : `BER vs. $E_b/N_0$ comparison (${runs.length} runs, Sionna Link Lab).`;
+  const lines = [
+    "\\begin{table}[htbp]",
+    "\\centering",
+    `\\caption{${caption}}`,
+    "\\label{tab:sionna-ber}",
+    "\\begin{tabular}{llrrrrr}",
+    "\\toprule",
+    "Run & Mod. & $E_b/N_0$ (dB) & Bits & Errors & Obs. BER & Theory BER \\\\",
+    "\\midrule",
+  ];
+  for (const run of runs) {
+    const mod = latexEscape(run.request.modulation.toUpperCase());
+    const tag = latexEscape((run.label || `${run.coding} ${run.channel}`).slice(0, 24));
+    for (const pt of run.points) {
+      const flag = pt.low_error_warning ? "$^*$" : "";
+      const theory = pt.theoretical_ber > 0 ? fmtBer(pt.theoretical_ber) : "---";
+      lines.push(
+        `${tag} & ${mod} & ${pt.ebno_db.toFixed(1)} & ${pt.bit_count.toLocaleString("en-US")} & ${pt.error_count.toLocaleString("en-US")} & ${fmtBer(pt.observed_ber)}${flag} & ${theory} \\\\`
+      );
+    }
+  }
+  lines.push("\\bottomrule", "\\end{tabular}", "\\end{table}");
+  return lines.join("\n");
+}
+
+async function handleCopyLatex() {
+  if (!currentRuns.length) return;
+  const tex = buildLatexTable(currentRuns);
+  try {
+    await navigator.clipboard.writeText(tex);
+    const orig = copyLatexBtn.textContent;
+    copyLatexBtn.textContent = "Copied!";
+    setTimeout(() => {
+      copyLatexBtn.textContent = orig;
+    }, 1500);
+  } catch {
+    downloadBlob(`sionna-ber-${currentRuns[0].id.slice(0, 8)}.tex`, tex, "application/x-tex;charset=utf-8");
+  }
 }
 
 function handleExportCsv() {
@@ -1528,6 +1639,9 @@ compareLdpcBtn.addEventListener("click", handleCompareLdpc);
 overlayRunsBtn.addEventListener("click", handleOverlaySelected);
 exportCsvBtn.addEventListener("click", handleExportCsv);
 exportJsonBtn.addEventListener("click", handleExportJson);
+exportSvgBtn.addEventListener("click", handleExportSvg);
+exportPngBtn.addEventListener("click", handleExportPng);
+copyLatexBtn.addEventListener("click", handleCopyLatex);
 deleteRunBtn.addEventListener("click", handleDeleteCurrentRun);
 refreshRunsBtn.addEventListener("click", loadRunsList);
 
