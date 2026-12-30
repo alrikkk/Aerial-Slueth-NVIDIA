@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import sqlite3
 from pathlib import Path
@@ -54,35 +55,36 @@ class RunStore:
 
     def save(self, run: SimulationRun) -> SimulationRun:
         payload = run.model_dump(mode="json")
-        with self._connect() as conn:
-            conn.execute(
-                """
-                INSERT INTO simulation_runs (
-                    id, created_at, label, modulation, coding, channel,
-                    ebno_db_start, ebno_db_stop, ebno_db_step, bit_count,
-                    seed, runtime_seconds, payload_json
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    run.id,
-                    run.created_at.isoformat(),
-                    run.label,
-                    run.request.modulation,
-                    run.coding,
-                    run.channel,
-                    run.request.ebno_db_start,
-                    run.request.ebno_db_stop,
-                    run.request.ebno_db_step,
-                    run.request.bit_count,
-                    run.request.seed,
-                    run.runtime_seconds,
-                    json.dumps(payload),
-                ),
-            )
+        with contextlib.closing(self._connect()) as conn:
+            with conn:
+                conn.execute(
+                    """
+                    INSERT INTO simulation_runs (
+                        id, created_at, label, modulation, coding, channel,
+                        ebno_db_start, ebno_db_stop, ebno_db_step, bit_count,
+                        seed, runtime_seconds, payload_json
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        run.id,
+                        run.created_at.isoformat(),
+                        run.label,
+                        run.request.modulation,
+                        run.coding,
+                        run.channel,
+                        run.request.ebno_db_start,
+                        run.request.ebno_db_stop,
+                        run.request.ebno_db_step,
+                        run.request.bit_count,
+                        run.request.seed,
+                        run.runtime_seconds,
+                        json.dumps(payload),
+                    ),
+                )
         return run
 
     def get(self, run_id: str) -> SimulationRun | None:
-        with self._connect() as conn:
+        with contextlib.closing(self._connect()) as conn:
             row = conn.execute(
                 "SELECT payload_json FROM simulation_runs WHERE id = ?",
                 (run_id,),
@@ -93,7 +95,7 @@ class RunStore:
 
     def list(self, limit: int = 50) -> list[SimulationSummary]:
         clamped = max(1, min(limit, 200))
-        with self._connect() as conn:
+        with contextlib.closing(self._connect()) as conn:
             rows = conn.execute(
                 """
                 SELECT id, created_at, label, modulation, coding, channel,
@@ -108,6 +110,7 @@ class RunStore:
         return [SimulationSummary.model_validate(dict(row)) for row in rows]
 
     def delete(self, run_id: str) -> bool:
-        with self._connect() as conn:
-            cur = conn.execute("DELETE FROM simulation_runs WHERE id = ?", (run_id,))
+        with contextlib.closing(self._connect()) as conn:
+            with conn:
+                cur = conn.execute("DELETE FROM simulation_runs WHERE id = ?", (run_id,))
         return cur.rowcount > 0
