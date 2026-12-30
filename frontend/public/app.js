@@ -21,6 +21,7 @@ const runBtn = document.getElementById("run-btn");
 const compareBtn = document.getElementById("compare-btn");
 const compareLdpcBtn = document.getElementById("compare-ldpc-btn");
 const overlayRunsBtn = document.getElementById("overlay-runs-btn");
+const loadConfigBtn = document.getElementById("load-config-btn");
 const exportCsvBtn = document.getElementById("export-csv-btn");
 const exportJsonBtn = document.getElementById("export-json-btn");
 const exportSvgBtn = document.getElementById("export-svg-btn");
@@ -106,6 +107,45 @@ function el(tag, attrs = {}, text = null) {
 function fmtBer(val) {
   if (val === 0) return "0.000000";
   return val < 1e-3 ? val.toExponential(2) : val.toFixed(6);
+}
+
+function wilsonCI95(errors, n) {
+  if (!n || n <= 0) return [0, 0];
+  const z = 1.95996398454;
+  const z2 = z * z;
+  const p = errors / n;
+  const denom = 1 + z2 / n;
+  const center = (p + z2 / (2 * n)) / denom;
+  const half = (z * Math.sqrt((p * (1 - p) + z2 / (4 * n)) / n)) / denom;
+  return [Math.max(0, center - half), Math.min(1, center + half)];
+}
+
+function handleLoadIntoForm() {
+  if (!currentRuns.length) return;
+  const run = currentRuns[0];
+  const req = run.request || {};
+  const setVal = (id, val) => {
+    const node = document.getElementById(id);
+    if (node && val !== undefined && val !== null) node.value = String(val);
+  };
+  setVal("modulation", req.modulation);
+  setVal("coding", run.coding || req.coding || "uncoded");
+  const ch = ["awgn", "rayleigh", "rician"].includes(run.channel)
+    ? run.channel
+    : req.channel || "awgn";
+  setVal("channel", ch);
+  setVal("ebno-start", req.ebno_db_start);
+  setVal("ebno-stop", req.ebno_db_stop);
+  setVal("ebno-step", req.ebno_db_step);
+  setVal("bit-count", req.bit_count);
+  setVal("target-errors", req.target_errors ?? "");
+  setVal("seed", req.seed);
+  setVal("label", run.label || "");
+  modeTabs.forEach((t) => t.classList.toggle("active", t.dataset.mode === "link"));
+  modePanels.forEach((p) => {
+    p.hidden = p.dataset.panel !== "link";
+  });
+  formEl.scrollIntoView({ behavior: "smooth", block: "nearest" });
 }
 
 function setBusy(busy) {
@@ -560,12 +600,15 @@ function handleExportCsv() {
     "bit_count",
     "error_count",
     "observed_ber",
+    "ci95_low",
+    "ci95_high",
     "theoretical_ber",
     "low_error_warning",
   ];
   const lines = [header.join(",")];
   for (const run of currentRuns) {
     for (const pt of run.points) {
+      const [ciLow, ciHigh] = wilsonCI95(pt.error_count, pt.bit_count);
       lines.push(
         [
           run.id,
@@ -577,6 +620,8 @@ function handleExportCsv() {
           pt.bit_count,
           pt.error_count,
           pt.observed_ber,
+          ciLow.toExponential(4),
+          ciHigh.toExponential(4),
           pt.theoretical_ber,
           pt.low_error_warning ? `"${pt.low_error_warning.replace(/"/g, '""')}"` : "",
         ].join(",")
@@ -1482,10 +1527,26 @@ function renderChart(runs) {
       dataLayer.appendChild(hitLine);
     }
 
-    // Data point circles (concentric minimal style; no glow)
+    // Data point circles (concentric minimal style; no glow) + 95% Wilson CI whiskers
     for (const pt of run.points) {
       const cx = xScale(pt.ebno_db);
       const cy = pt.observed_ber > 0 ? yScale(pt.observed_ber) : H - pad.bottom - 5;
+      const [ciLow, ciHigh] = wilsonCI95(pt.error_count, pt.bit_count);
+      if (pt.observed_ber > 0 && ciHigh > 0 && ciLow > 0) {
+        const yTop = yScale(ciHigh);
+        const yBot = yScale(ciLow);
+        if (Math.abs(yBot - yTop) > 2) {
+          dataLayer.appendChild(
+            el("line", { x1: cx, x2: cx, y1: yTop, y2: yBot, stroke: color, "stroke-width": 1.1, opacity: 0.55 })
+          );
+          dataLayer.appendChild(
+            el("line", { x1: cx - 3.5, x2: cx + 3.5, y1: yTop, y2: yTop, stroke: color, "stroke-width": 1.1, opacity: 0.55 })
+          );
+          dataLayer.appendChild(
+            el("line", { x1: cx - 3.5, x2: cx + 3.5, y1: yBot, y2: yBot, stroke: color, "stroke-width": 1.1, opacity: 0.55 })
+          );
+        }
+      }
       if (pt.low_error_warning) {
         dataLayer.appendChild(
           el("circle", {
@@ -1530,6 +1591,7 @@ function renderChart(runs) {
             <div>${mod.toUpperCase()} @ ${pt.ebno_db.toFixed(2)} dB · seed ${run.request.seed}</div>
             <div>Errors: ${pt.error_count.toLocaleString()} / ${pt.bit_count.toLocaleString()}</div>
             <div>Observed: ${fmtBer(pt.observed_ber)}</div>
+            <div>95% CI: [${fmtBer(ciLow)}, ${fmtBer(ciHigh)}]</div>
             <div>Theory*: ${fmtBer(pt.theoretical_ber)}</div>
             ${pt.low_error_warning ? `<div style="color:${colors.warn}">* Low error count</div>` : ""}
           `;
@@ -1637,6 +1699,7 @@ mimoFormEl.addEventListener("submit", handleMimoSubmit);
 compareBtn.addEventListener("click", handleCompare);
 compareLdpcBtn.addEventListener("click", handleCompareLdpc);
 overlayRunsBtn.addEventListener("click", handleOverlaySelected);
+loadConfigBtn.addEventListener("click", handleLoadIntoForm);
 exportCsvBtn.addEventListener("click", handleExportCsv);
 exportJsonBtn.addEventListener("click", handleExportJson);
 exportSvgBtn.addEventListener("click", handleExportSvg);
