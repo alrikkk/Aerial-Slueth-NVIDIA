@@ -1,6 +1,6 @@
 {
   "name": "sionna-link-lab-frontend",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "description": "Lightweight Node.js dashboard for Sionna Link Lab.",
   "type": "module",
