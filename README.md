@@ -59,6 +59,8 @@ npm start
 
 Open `http://127.0.0.1:3000`. OpenAPI docs are at `http://127.0.0.1:8000/docs`.
 
+> **Custom header font (optional):** The title falls back to **Fredoka** (Google Fonts) by default. If you want to use a local font such as *Butter Squishy*, place it at `frontend/public/fonts/ButterSquishy.otf` — that directory is gitignored so personal-use fonts stay strictly local.
+
 ### Optional `.env` configuration
 
 Copy `.env.example` to `.env` (gitignored). Both Python (`config.py`) and Node.js (`server.js`) load `.env` automatically without overriding already-exported environment variables:
