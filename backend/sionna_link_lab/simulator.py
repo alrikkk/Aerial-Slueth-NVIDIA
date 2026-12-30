@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import importlib.metadata
 import platform
+import subprocess
 import threading
 import time
 import uuid
@@ -25,12 +26,39 @@ from sionna_link_lab.models import (
 from sionna_link_lab.theory import binomial_std, bits_per_symbol, theoretical_ber
 
 
+def _get_git_sha() -> str | None:
+    """Return short git commit SHA (with -dirty if working tree has changes)."""
+    try:
+        sha = subprocess.run(
+            ["git", "rev-parse", "--short", "HEAD"],
+            capture_output=True,
+            text=True,
+            timeout=2,
+            check=True,
+        ).stdout.strip()
+        if not sha:
+            return None
+        dirty = subprocess.run(
+            ["git", "status", "--porcelain"],
+            capture_output=True,
+            text=True,
+            timeout=2,
+            check=False,
+        ).stdout.strip()
+        return f"{sha}-dirty" if dirty else sha
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
 def collect_package_versions() -> dict[str, str]:
     """Capture runtime and library versions for reproducibility."""
     versions: dict[str, str] = {
         "python": platform.python_version(),
         "platform": f"{platform.system()}-{platform.machine()}",
     }
+    git_sha = _get_git_sha()
+    if git_sha:
+        versions["git_sha"] = git_sha
     for pkg in ("sionna-no-rt", "torch", "numpy", "pydantic", "fastapi"):
         try:
             versions[pkg] = importlib.metadata.version(pkg)
