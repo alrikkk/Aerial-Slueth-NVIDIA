@@ -129,11 +129,16 @@ def run_simulation(request: SimulationRequest) -> SimulationRun:
         if is_ldpc:
             from sionna.phy.fec.ldpc import LDPC5GDecoder, LDPC5GEncoder
 
-            coderate = LDPC_CODE_RATE
+            n_raw = max(
+                LDPC_INFO_BITS + 1,
+                int(round(LDPC_INFO_BITS / request.code_rate)),
+            )
+            ldpc_n = n_raw if n_raw % k == 0 else n_raw + (k - (n_raw % k))
+            coderate = LDPC_INFO_BITS / ldpc_n
             num_codewords = request.bit_count // LDPC_INFO_BITS
             encoder = LDPC5GEncoder(
                 k=LDPC_INFO_BITS,
-                n=LDPC_CODE_BITS,
+                n=ldpc_n,
                 num_bits_per_symbol=k,
                 device=device,
             )
@@ -196,19 +201,29 @@ def run_simulation(request: SimulationRequest) -> SimulationRun:
             no = ebnodb2no(ebno_db, k, coderate, device=device)
             total_bits = 0
             total_errors = 0
+            total_blocks = 0
+            total_block_errors = 0
 
             if fixed_batch is not None:
                 bits, symbols = fixed_batch
                 decoded = _transmit_and_decode(symbols, no)
+                bit_errs = bits != decoded
                 total_bits = int(bits.numel())
-                total_errors = int((bits != decoded).sum().item())
+                total_errors = int(bit_errs.sum().item())
+                if is_ldpc:
+                    total_blocks = int(bits.shape[0])
+                    total_block_errors = int(bit_errs.any(dim=-1).sum().item())
             else:
                 assert request.target_errors is not None
                 while total_errors < request.target_errors and total_bits < max_bits_cap:
                     bits, symbols = _make_batch()
                     decoded = _transmit_and_decode(symbols, no)
+                    bit_errs = bits != decoded
                     total_bits += int(bits.numel())
-                    total_errors += int((bits != decoded).sum().item())
+                    total_errors += int(bit_errs.sum().item())
+                    if is_ldpc:
+                        total_blocks += int(bits.shape[0])
+                        total_block_errors += int(bit_errs.any(dim=-1).sum().item())
 
             observed = total_errors / total_bits
             # Reference curve is always the uncoded analytical BER for the chosen channel.
@@ -232,6 +247,13 @@ def run_simulation(request: SimulationRequest) -> SimulationRun:
                     theoretical_ber=theory,
                     theoretical_sigma=sigma,
                     low_error_warning=warning,
+                    block_count=total_blocks if is_ldpc else None,
+                    block_error_count=total_block_errors if is_ldpc else None,
+                    observed_bler=(
+                        total_block_errors / total_blocks
+                        if is_ldpc and total_blocks > 0
+                        else None
+                    ),
                 )
             )
 
