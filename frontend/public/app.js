@@ -302,7 +302,7 @@ async function checkHealth() {
   try {
     const data = await apiJson("/health");
     apiStatusEl.className = "status-pill status-ok";
-    apiStatusEl.innerHTML = `<span class="status-ring" aria-hidden="true"></span><span>API online (v${data.version})</span>`;
+    apiStatusEl.innerHTML = `<span class="status-ring" aria-hidden="true"></span><span>API online (v${escapeHtml(data.version)})</span>`;
   } catch {
     apiStatusEl.className = "status-pill status-error";
     apiStatusEl.innerHTML = `<span class="status-ring" aria-hidden="true"></span><span>API offline</span>`;
@@ -355,10 +355,10 @@ async function loadRunsList() {
             <span style="width:8px;height:8px;border-radius:50%;background:${color};flex:0 0 auto;"></span>
             <span>${escapeHtml(run.label || `${run.modulation.toUpperCase()} ${codingTag}`)}</span>
           </span>
-          <span style="color:${color}">${run.modulation.toUpperCase()}</span>
+          <span style="color:${color}">${escapeHtml(run.modulation.toUpperCase())}</span>
         </div>
         <div class="run-item-sub">
-          ${run.channel.toUpperCase()} · ${codingTag} · ${run.ebno_db_start}–${run.ebno_db_stop} dB · seed ${run.seed} · ${run.id.slice(0, 6)}
+          ${escapeHtml(run.channel.toUpperCase())} · ${escapeHtml(codingTag)} · ${escapeHtml(run.ebno_db_start)}–${escapeHtml(run.ebno_db_stop)} dB · seed ${escapeHtml(run.seed)} · ${escapeHtml(run.id.slice(0, 6))}
         </div>
       `;
       btn.addEventListener("click", () => openSavedRun(run.id));
