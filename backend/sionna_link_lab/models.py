@@ -166,7 +166,7 @@ class SimulationRun(BaseModel):
     label: str | None = None
     coding: Coding = "uncoded"
     coderate: float = 1.0
-    channel: Channel = "awgn"
+    channel: str = "awgn"
     device: str = "cpu"
     request: SimulationRequest
     points: list[SweepPoint]
@@ -183,7 +183,7 @@ class SimulationSummary(BaseModel):
     label: str | None = None
     modulation: Modulation
     coding: Coding = "uncoded"
-    channel: Channel = "awgn"
+    channel: str = "awgn"
     ebno_db_start: float
     ebno_db_stop: float
     ebno_db_step: float
