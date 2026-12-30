@@ -39,7 +39,16 @@ class SimulationRequest(BaseModel):
     )
     coding: Coding = Field(
         default="uncoded",
-        description="Channel coding: uncoded (rate 1.0) or 5G LDPC (rate 1/2).",
+        description="Channel coding: uncoded (rate 1.0) or 5G LDPC.",
+    )
+    code_rate: float = Field(
+        default=LDPC_CODE_RATE,
+        ge=0.2,
+        le=0.95,
+        description=(
+            "Target 5G LDPC code rate (e.g., 0.5, 0.6667, 0.75, 0.8333). "
+            "Ignored when coding='uncoded'."
+        ),
     )
     channel: Channel = Field(
         default="awgn",
@@ -154,6 +163,9 @@ class SweepPoint(BaseModel):
     theoretical_ber: float
     theoretical_sigma: float
     low_error_warning: str | None = None
+    block_count: int | None = None
+    block_error_count: int | None = None
+    observed_bler: float | None = None
 
 
 class SimulationRun(BaseModel):
