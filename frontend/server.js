@@ -50,16 +50,37 @@ const STRIP_RESPONSE_HEADERS = new Set([
   "x-api-key",
 ]);
 
+const MAX_PROXY_BODY_BYTES = 1024 * 1024; // 1 MB
+const PROXY_TIMEOUT_MS = 120_000; // 2 min
+
+const SECURITY_HEADERS = {
+  "X-Content-Type-Options": "nosniff",
+  "X-Frame-Options": "DENY",
+  "Referrer-Policy": "no-referrer",
+  "Cross-Origin-Resource-Policy": "same-origin",
+  "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+  "Content-Security-Policy":
+    "default-src 'self'; " +
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; " +
+    "font-src 'self' https://fonts.gstatic.com; " +
+    "img-src 'self' data: blob:; " +
+    "connect-src 'self'; " +
+    "frame-ancestors 'none'; " +
+    "base-uri 'none'; " +
+    "form-action 'self'",
+};
+
 const MIME_TYPES = {
   ".html": "text/html; charset=utf-8",
   ".css": "text/css; charset=utf-8",
   ".js": "application/javascript; charset=utf-8",
   ".json": "application/json; charset=utf-8",
   ".svg": "image/svg+xml",
+  ".otf": "font/otf",
 };
 
 function sanitizeHeaders(headers) {
-  const clean = {};
+  const clean = { ...SECURITY_HEADERS };
   for (const [key, value] of Object.entries(headers)) {
     if (!STRIP_RESPONSE_HEADERS.has(key.toLowerCase())) {
       clean[key] = value;
@@ -68,8 +89,27 @@ function sanitizeHeaders(headers) {
   return clean;
 }
 
+function sendJsonError(res, status, detail) {
+  if (res.headersSent) {
+    res.end();
+    return;
+  }
+  res.writeHead(status, {
+    ...SECURITY_HEADERS,
+    "Content-Type": "application/json; charset=utf-8",
+    "Cache-Control": "no-store",
+  });
+  res.end(JSON.stringify({ detail }));
+}
+
 function proxyToApi(req, res) {
-  const targetUrl = new URL(req.url || "/", API_ORIGIN);
+  const rawUrl = req.url || "/";
+  if (!rawUrl.startsWith("/") || rawUrl.startsWith("//") || rawUrl.includes("\0")) {
+    sendJsonError(res, 400, "Invalid request path.");
+    return;
+  }
+
+  const targetUrl = new URL(rawUrl, API_ORIGIN);
   const outboundHeaders = {
     ...req.headers,
     host: targetUrl.host,
@@ -78,6 +118,13 @@ function proxyToApi(req, res) {
   delete outboundHeaders["x-api-key"];
   if (API_KEY) {
     outboundHeaders["x-api-key"] = API_KEY;
+  }
+
+  const contentLength = Number(req.headers["content-length"] || 0);
+  if (Number.isFinite(contentLength) && contentLength > MAX_PROXY_BODY_BYTES) {
+    sendJsonError(res, 413, "Request payload exceeds 1 MB limit.");
+    req.resume();
+    return;
   }
 
   const proxyReq = http.request(
@@ -92,38 +139,73 @@ function proxyToApi(req, res) {
     }
   );
 
-  proxyReq.on("error", () => {
-    // Do not leak internal backend origin or network details to the browser.
-    res.writeHead(502, { "Content-Type": "application/json; charset=utf-8" });
-    res.end(
-      JSON.stringify({
-        detail: "Simulation backend is currently unreachable.",
-      })
-    );
+  proxyReq.setTimeout(PROXY_TIMEOUT_MS, () => {
+    proxyReq.destroy();
+    sendJsonError(res, 504, "Simulation backend timed out.");
   });
 
-  req.pipe(proxyReq, { end: true });
+  proxyReq.on("error", () => {
+    // Do not leak internal backend origin or network details to the browser.
+    sendJsonError(res, 502, "Simulation backend is currently unreachable.");
+  });
+
+  let bytesRead = 0;
+  req.on("data", (chunk) => {
+    bytesRead += chunk.length;
+    if (bytesRead > MAX_PROXY_BODY_BYTES) {
+      proxyReq.destroy();
+      sendJsonError(res, 413, "Request payload exceeds 1 MB limit.");
+      req.destroy();
+      return;
+    }
+    proxyReq.write(chunk);
+  });
+  req.on("end", () => {
+    if (!proxyReq.destroyed) proxyReq.end();
+  });
+  req.on("error", () => {
+    proxyReq.destroy();
+  });
 }
 
 function serveStatic(req, res) {
-  const urlPath = (req.url || "/").split("?")[0];
+  const rawUrl = req.url || "/";
+  if (!rawUrl.startsWith("/") || rawUrl.startsWith("//") || rawUrl.includes("\0")) {
+    res.writeHead(400, { ...SECURITY_HEADERS, "Content-Type": "text/plain; charset=utf-8" });
+    res.end("Bad Request");
+    return;
+  }
+  let urlPath;
+  try {
+    urlPath = decodeURIComponent(rawUrl.split("?")[0]);
+  } catch {
+    res.writeHead(400, { ...SECURITY_HEADERS, "Content-Type": "text/plain; charset=utf-8" });
+    res.end("Bad Request");
+    return;
+  }
+  if (urlPath.includes("\0")) {
+    res.writeHead(400, { ...SECURITY_HEADERS, "Content-Type": "text/plain; charset=utf-8" });
+    res.end("Bad Request");
+    return;
+  }
   const requested = urlPath === "/" ? "/index.html" : urlPath;
-  const resolved = path.normalize(path.join(PUBLIC_DIR, requested));
+  const resolved = path.resolve(PUBLIC_DIR, "." + requested);
 
-  if (!resolved.startsWith(PUBLIC_DIR)) {
-    res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8" });
+  if (resolved !== PUBLIC_DIR && !resolved.startsWith(PUBLIC_DIR + path.sep)) {
+    res.writeHead(403, { ...SECURITY_HEADERS, "Content-Type": "text/plain; charset=utf-8" });
     res.end("Forbidden");
     return;
   }
 
   fs.readFile(resolved, (err, content) => {
     if (err) {
-      res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+      res.writeHead(404, { ...SECURITY_HEADERS, "Content-Type": "text/plain; charset=utf-8" });
       res.end("Not Found");
       return;
     }
-    const ext = path.extname(resolved);
+    const ext = path.extname(resolved).toLowerCase();
     res.writeHead(200, {
+      ...SECURITY_HEADERS,
       "Content-Type": MIME_TYPES[ext] || "application/octet-stream",
       "Cache-Control": "no-store",
     });
