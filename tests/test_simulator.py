@@ -181,3 +181,34 @@ def test_rician_qpsk_matches_theory() -> None:
     for pt in run.points:
         assert abs(pt.observed_ber - pt.theoretical_ber) < 5 * pt.theoretical_sigma
     assert run.points[-1].observed_ber < run.points[0].observed_ber
+
+
+def test_ldpc_tracks_bler_and_supports_code_rates() -> None:
+    req_half = SimulationRequest(
+        modulation="qpsk",
+        coding="ldpc",
+        code_rate=0.5,
+        ebno_db_start=0.0,
+        ebno_db_stop=0.0,
+        bit_count=5_000,
+        seed=42,
+    )
+    run_half = run_simulation(req_half)
+    assert run_half.coderate == 0.5
+    pt = run_half.points[0]
+    assert pt.block_count == 10
+    assert pt.block_error_count is not None and 0 <= pt.block_error_count <= 10
+    assert pt.observed_bler is not None and 0.0 <= pt.observed_bler <= 1.0
+
+    req_34 = SimulationRequest(
+        modulation="qpsk",
+        coding="ldpc",
+        code_rate=0.75,
+        ebno_db_start=1.0,
+        ebno_db_stop=1.0,
+        bit_count=5_000,
+        seed=42,
+    )
+    run_34 = run_simulation(req_34)
+    assert abs(run_34.coderate - 0.75) < 0.01
+    assert run_34.points[0].block_count == 10
