@@ -129,7 +129,15 @@ function handleLoadIntoForm() {
     if (node && val !== undefined && val !== null) node.value = String(val);
   };
   setVal("modulation", req.modulation);
-  setVal("coding", run.coding || req.coding || "uncoded");
+  let codingVal = run.coding || req.coding || "uncoded";
+  if (codingVal === "ldpc") {
+    const r = Number(run.coderate || req.code_rate || 0.5);
+    if (Math.abs(r - 2 / 3) < 0.03) codingVal = "ldpc-2-3";
+    else if (Math.abs(r - 3 / 4) < 0.03) codingVal = "ldpc-3-4";
+    else if (Math.abs(r - 5 / 6) < 0.03) codingVal = "ldpc-5-6";
+    else codingVal = "ldpc";
+  }
+  setVal("coding", codingVal);
   const ch = ["awgn", "rayleigh", "rician"].includes(run.channel)
     ? run.channel
     : req.channel || "awgn";
@@ -224,7 +232,10 @@ function runColor(runId) {
 
 function runDisplayName(run) {
   const mod = run.request.modulation.toUpperCase();
-  const codingTag = run.coding === "ldpc" ? "LDPC r=1/2" : "uncoded";
+  const codingTag =
+    run.coding === "ldpc"
+      ? `LDPC r=${Number(run.coderate || 0.5).toFixed(2)}`
+      : "uncoded";
   const shortId = run.id ? run.id.slice(0, 6) : "";
   if (run.label) return `${run.label} (${shortId})`;
   return `${mod} ${codingTag} · ${run.channel.toUpperCase()} (${shortId})`;
@@ -246,13 +257,24 @@ function showFormError(message) {
   formErrorEl.textContent = message;
 }
 
+function parseCodingOption(raw) {
+  const val = String(raw || "uncoded");
+  if (val === "ldpc-2-3") return { coding: "ldpc", code_rate: 2 / 3 };
+  if (val === "ldpc-3-4") return { coding: "ldpc", code_rate: 0.75 };
+  if (val === "ldpc-5-6") return { coding: "ldpc", code_rate: 5 / 6 };
+  if (val === "ldpc") return { coding: "ldpc", code_rate: 0.5 };
+  return { coding: "uncoded", code_rate: 0.5 };
+}
+
 function readFormPayload() {
   const fd = new FormData(formEl);
   const labelRaw = String(fd.get("label") || "").trim();
   const targetRaw = String(fd.get("target_errors") || "").trim();
+  const { coding, code_rate } = parseCodingOption(fd.get("coding"));
   return {
     modulation: String(fd.get("modulation")),
-    coding: String(fd.get("coding") || "uncoded"),
+    coding,
+    code_rate,
     channel: String(fd.get("channel") || "awgn"),
     ebno_db_start: Number(fd.get("ebno_db_start")),
     ebno_db_stop: Number(fd.get("ebno_db_stop")),
@@ -602,6 +624,9 @@ function handleExportCsv() {
     "observed_ber",
     "ci95_low",
     "ci95_high",
+    "block_count",
+    "block_error_count",
+    "observed_bler",
     "theoretical_ber",
     "low_error_warning",
   ];
@@ -622,6 +647,9 @@ function handleExportCsv() {
           pt.observed_ber,
           ciLow.toExponential(4),
           ciHigh.toExponential(4),
+          pt.block_count ?? "",
+          pt.block_error_count ?? "",
+          pt.observed_bler ?? "",
           pt.theoretical_ber,
           pt.low_error_warning ? `"${pt.low_error_warning.replace(/"/g, '""')}"` : "",
         ].join(",")
@@ -1592,6 +1620,7 @@ function renderChart(runs) {
             <div>Errors: ${pt.error_count.toLocaleString()} / ${pt.bit_count.toLocaleString()}</div>
             <div>Observed: ${fmtBer(pt.observed_ber)}</div>
             <div>95% CI: [${fmtBer(ciLow)}, ${fmtBer(ciHigh)}]</div>
+            ${pt.observed_bler !== null && pt.observed_bler !== undefined ? `<div>BLER: ${fmtBer(pt.observed_bler)} (${pt.block_error_count}/${pt.block_count} blks)</div>` : ""}
             <div>Theory*: ${fmtBer(pt.theoretical_ber)}</div>
             ${pt.low_error_warning ? `<div style="color:${colors.warn}">* Low error count</div>` : ""}
           `;
