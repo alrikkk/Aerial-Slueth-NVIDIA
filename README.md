@@ -55,12 +55,13 @@ Open `http://127.0.0.1:3000`. OpenAPI docs are at `http://127.0.0.1:8000/docs`. 
 
 | Mode | What it runs | Reference / Output |
 | --- | --- | --- |
-| **Link Sweep** (`POST /api/simulations`) | Uncoded or 5G LDPC (`k=500`, `r=1/2, 2/3, 3/4, 5/6`) with BLER/FER tracking for QPSK, 16-QAM, and 64-QAM over AWGN, Rayleigh, or Rician flat fading (perfect CSI). Optional adaptive `target_errors` batching. | Exact/MGF analytical BER, 95% Wilson CIs, `< 100`-error variance flag, `git_sha` provenance, saved to SQLite |
-| **OFDM + 3GPP TDL** (`POST /api/experiments/ofdm`) | 64-subcarrier, 14-symbol NR-like slot over TDL-A/B/C multipath with Kronecker pilots, Doppler `speed_mps` (`0–100 m/s`), LMMSE equalization, and `perfect` / `ls` / `lmmse` CSI modes. | Simulated BER vs. `Eb/N0` |
+| **Link Sweep** (`POST /api/simulations`) | Uncoded, 5G LDPC (`k=200–2000`, `r=1/2, 2/3, 3/4, 5/6`, `1–60` iter), or **5G Polar (`SC`/`SCL`)** with **HARQ Chase Combining (1–4 TX)** and BLER tracking for **QPSK, 16-QAM, 64-QAM, 256-QAM, 1024-QAM** over AWGN, Rayleigh, or Rician. | Exact Cho & Yoon analytical BER, 95% Wilson CIs, `< 100`-error flag, `git_sha` provenance |
+| **OFDM + 3GPP TDL** (`POST /api/experiments/ofdm`) | 64-subcarrier, 14-symbol slot over TDL-A/B/C with configurable `scs_khz`, `cp_length`, Doppler `speed_mps` (`0–300 m/s` incl. NTN), and `perfect` / `ls` / `lmmse` CSI modes. | Simulated BER vs. `Eb/N0` |
 | **Neural Demapper** (`POST /api/experiments/neural-demapper`) | Compact PyTorch MLP trained on-the-fly on AWGN symbols. | Side-by-side BER vs. exact classical APP demapper + parameter count and train time |
-| **RF Impairments** (`POST /api/experiments/impairments`) | Multiplicative phase noise and symmetric uniform mid-rise I/Q ADC quantization. | Ideal vs. impaired BER curve + 400-sample I/Q constellation scatter plot |
-| **2×2 MIMO** (`POST /api/experiments/mimo`) | 2×2 Alamouti STBC (MRC) and 2×2 Spatial Multiplexing (ZF) at equal total `Eb/N0`. | SISO Rayleigh vs. Alamouti vs. ZF Mux BER curve |
-| **Dashboard Tools** | Interactive chart with **`BER | BLER | Goodput`** toggle (scroll zoom, drag pan, double-click reset, 95% Wilson CI whiskers), light/dark mode, **Compare QPSK vs 16-QAM**, **Compare LDPC vs Uncoded**, **Overlay** any saved runs, **Load into form**, **CSV/JSON/SVG/2× PNG/Copy LaTeX** export, and delete saved runs. | Zero npm dependencies, CSP + security headers, 1 MB body cap & timeout |
+| **RF Impairments** (`POST /api/experiments/impairments`) | Phase noise, finite-bit ADC quantization, **Rapp PA nonlinearity**, **CFO**, and **I/Q imbalance**. | Ideal vs. impaired BER + **EVM (% / dB)** + 400-sample I/Q constellation |
+| **2×2 MIMO** (`POST /api/experiments/mimo`) | 2×2 Alamouti STBC (MRC), 2×2 ZF Mux, and **2×2 LMMSE Mux** at equal total `Eb/N0` + channel condition number. | SISO vs. Alamouti vs. ZF/LMMSE BER curves |
+| **6G Lab** (`/api/experiments/{papr,otfs,cdl,ris,mu-mimo,shaping}`) | **PAPR CCDF** (OFDM vs. DFT-s-OFDM), **OTFS vs. OFDM** high-Doppler, **3GPP CDL (A–E)** spatial SIMO, **RIS** phase alignment, **2-user MU-MIMO** ZF vs. MMSE sum-rate, and **learned 16-QAM geometric shaping**. | Research-ready curves & learned constellation |
+| **Dashboard Tools** | Interactive chart with **`BER | BLER | Goodput`** & **`Eb/N0 ↔ Es/N0`** toggles, 95% Wilson CI whiskers, parameter diff & Δ dB gain readout, **Load into form**, **CSV/JSON/`.py`/MCS/SVG/2× PNG/Copy LaTeX** export, and delete. | Zero npm dependencies, CSP + security headers |
 | **Optional RT Experiment** | Standalone Apple Silicon smoke test in `experiments/sionna_rt_llvm_demo.py` using Mitsuba/Dr.Jit's CPU LLVM backend. | Kept out of the main `sionna-no-rt` install |
 
 ## Measured M5 CPU timing
@@ -81,7 +82,7 @@ Sionna 2.2.1 rejects `device="mps"` (`ValueError: Invalid device: mps`), so `alt
 - **`alternate_windows`** — adds isolated `gpu_runner.py` (`probe_nvidia_environment`, `run_gpu_simulation`, `run_with_fallback`) and `windows_gpu_setup.md` without modifying the CPU simulator.
 - `backend/sionna_link_lab/` — FastAPI app, simulation modules, exact analytical BER formulas, lazy SQLite store, Matplotlib PNG export, and CLI.
 - `frontend/` — zero-dependency Node.js static server + reverse proxy (`server.js`) and static dashboard (`public/`).
-- `tests/` — `pytest` suite (**40 tests**) covering theory bounds, input limits, SQLite storage, delete/auth API routes, `.env` precedence, concurrency determinism, CLI `--config` replay, LDPC BLER & code-rate sweeps, OFDM/TDL (incl. Doppler & LMMSE), neural demapper, impairments, 2×2 Alamouti & ZF mux MIMO, plot export, and 5σ checks for QPSK/16-QAM/64-QAM across AWGN, Rayleigh, and Rician.
+- `tests/` — `pytest` suite (**46 tests**) covering theory bounds (`QPSK–1024-QAM`), input limits, SQLite storage, delete/auth API routes, `.env` precedence, concurrency determinism, CLI `--config` replay, 5G Polar & HARQ Chase Combining, LDPC BLER/code-rate/k/iter sweeps, OFDM/TDL (incl. Doppler & LMMSE), neural demapper, RF impairments (EVM/PA/CFO/IQ), 2×2 Alamouti/ZF/LMMSE MIMO, 6G Lab (`PAPR`, `OTFS`, `CDL`, `RIS`, `MU-MIMO`, `Shaping`), and plot export.
 - `aerial-verdict.md` — original hardware feasibility analysis, forum notes, and NVIDIA Aerial/AODT requirements.
 
 ### Optional `.env` configuration
