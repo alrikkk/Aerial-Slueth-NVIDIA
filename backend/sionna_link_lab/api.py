@@ -20,6 +20,14 @@ from sionna_link_lab.config import (
     DEFAULT_DB_PATH,
     verify_api_key,
 )
+from sionna_link_lab.advanced_phy import (
+    compute_papr_ccdf,
+    run_cdl_mimo_sweep,
+    run_geometric_shaping_benchmark,
+    run_mu_mimo_sweep,
+    run_otfs_sweep,
+    run_ris_sweep,
+)
 from sionna_link_lab.gpu_runner import run_with_fallback
 from sionna_link_lab.impairments import compare_impairments_with_constellation
 from sionna_link_lab.mimo import run_alamouti_2x2_sweep
@@ -48,7 +56,9 @@ class OfdmRequest(BaseModel):
     ebno_db_step: float = Field(default=3.0, ge=0.5, le=10.0)
     batch_size: int = Field(default=16, ge=4, le=128)
     delay_spread_ns: float = Field(default=100.0, ge=10.0, le=1000.0)
-    speed_mps: float = Field(default=3.0, ge=0.0, le=100.0)
+    speed_mps: float = Field(default=3.0, ge=0.0, le=300.0)
+    scs_khz: float = Field(default=30.0, ge=15.0, le=240.0)
+    cp_length: int = Field(default=6, ge=1, le=32)
     perfect_csi: bool = True
     csi_mode: CsiMode | None = None
     seed: int = Field(default=42, ge=0, le=2**32 - 1)
@@ -76,6 +86,10 @@ class ImpairmentsRequest(BaseModel):
     bit_count: int = Field(default=60_000, ge=6_000, le=300_000)
     phase_noise_std_rad: float = Field(default=0.1, ge=0.0, le=0.5)
     adc_bits: int | None = Field(default=4, ge=1, le=12)
+    pa_backoff_db: float | None = Field(default=None, ge=-6.0, le=20.0)
+    cfo_rad_per_sym: float = Field(default=0.0, ge=-0.2, le=0.2)
+    iq_amp_db: float = Field(default=0.0, ge=-6.0, le=6.0)
+    iq_phase_deg: float = Field(default=0.0, ge=-30.0, le=30.0)
     seed: int = Field(default=42, ge=0, le=2**32 - 1)
 
 
@@ -87,6 +101,63 @@ class MimoRequest(BaseModel):
     ebno_db_stop: float = Field(default=12.0, ge=-10.0, le=24.0)
     ebno_db_step: float = Field(default=3.0, ge=0.5, le=10.0)
     bit_count: int = Field(default=60_000, ge=6_000, le=240_000)
+    seed: int = Field(default=42, ge=0, le=2**32 - 1)
+
+
+class PaprRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    modulation: Modulation = "16qam"
+    fft_size: int = Field(default=64, ge=16, le=256)
+    num_symbols: int = Field(default=512, ge=64, le=2048)
+    seed: int = Field(default=42, ge=0, le=2**32 - 1)
+
+
+class OtfsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    modulation: Modulation = "qpsk"
+    ebno_db_start: float = Field(default=0.0, ge=-10.0, le=24.0)
+    ebno_db_stop: float = Field(default=12.0, ge=-10.0, le=24.0)
+    ebno_db_step: float = Field(default=4.0, ge=0.5, le=10.0)
+    speed_mps: float = Field(default=120.0, ge=0.0, le=500.0)
+    seed: int = Field(default=42, ge=0, le=2**32 - 1)
+
+
+class CdlRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    modulation: Modulation = "qpsk"
+    cdl_model: Literal["A", "B", "C", "D", "E"] = "A"
+    ebno_db_start: float = Field(default=0.0, ge=-10.0, le=24.0)
+    ebno_db_stop: float = Field(default=12.0, ge=-10.0, le=24.0)
+    ebno_db_step: float = Field(default=4.0, ge=0.5, le=10.0)
+    batch_size: int = Field(default=8, ge=4, le=32)
+    speed_mps: float = Field(default=3.0, ge=0.0, le=300.0)
+    seed: int = Field(default=42, ge=0, le=2**32 - 1)
+
+
+class RisRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    modulation: Modulation = "qpsk"
+    num_elements: int = Field(default=32, ge=4, le=128)
+    ebno_db_start: float = Field(default=-10.0, ge=-20.0, le=20.0)
+    ebno_db_stop: float = Field(default=10.0, ge=-20.0, le=24.0)
+    ebno_db_step: float = Field(default=5.0, ge=0.5, le=10.0)
+    bit_count: int = Field(default=60_000, ge=6_000, le=240_000)
+    seed: int = Field(default=42, ge=0, le=2**32 - 1)
+
+
+class MuMimoRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    snr_db_start: float = Field(default=0.0, ge=-10.0, le=30.0)
+    snr_db_stop: float = Field(default=25.0, ge=-10.0, le=40.0)
+    snr_db_step: float = Field(default=5.0, ge=1.0, le=10.0)
+    num_trials: int = Field(default=2000, ge=200, le=5000)
+    seed: int = Field(default=42, ge=0, le=2**32 - 1)
+
+
+class ShapingRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    ebno_db: float = Field(default=10.0, ge=0.0, le=24.0)
+    train_steps: int = Field(default=120, ge=20, le=400)
     seed: int = Field(default=42, ge=0, le=2**32 - 1)
 
 
@@ -264,6 +335,8 @@ def create_app(
             batch_size=request.batch_size,
             delay_spread_ns=request.delay_spread_ns,
             speed_mps=request.speed_mps,
+            scs_khz=request.scs_khz,
+            cp_length=request.cp_length,
             perfect_csi=request.perfect_csi,
             csi_mode=request.csi_mode,
             seed=request.seed,
@@ -368,6 +441,10 @@ def create_app(
                 bit_count=request.bit_count,
                 phase_noise_std_rad=request.phase_noise_std_rad,
                 adc_bits=request.adc_bits,
+                pa_backoff_db=request.pa_backoff_db,
+                cfo_rad_per_sym=request.cfo_rad_per_sym,
+                iq_amp_db=request.iq_amp_db,
+                iq_phase_deg=request.iq_phase_deg,
                 seed=request.seed,
                 constellation_sample_size=400,
             )
@@ -462,6 +539,77 @@ def create_app(
         payload = asdict(res)
         payload["run_id"] = saved.id
         return payload
+
+    @app.post("/api/experiments/papr", dependencies=[Depends(require_api_key)])
+    def run_papr_experiment(request: PaprRequest) -> dict[str, object]:
+        return asdict(
+            compute_papr_ccdf(
+                modulation=request.modulation,
+                fft_size=request.fft_size,
+                num_symbols=request.num_symbols,
+                seed=request.seed,
+            )
+        )
+
+    @app.post("/api/experiments/otfs", dependencies=[Depends(require_api_key)])
+    def run_otfs_experiment(request: OtfsRequest) -> dict[str, object]:
+        ebnos = _sweep_values(request.ebno_db_start, request.ebno_db_stop, request.ebno_db_step)
+        return asdict(
+            run_otfs_sweep(
+                modulation=request.modulation,
+                ebno_db_values=ebnos,
+                speed_mps=request.speed_mps,
+                seed=request.seed,
+            )
+        )
+
+    @app.post("/api/experiments/cdl", dependencies=[Depends(require_api_key)])
+    def run_cdl_experiment(request: CdlRequest) -> dict[str, object]:
+        ebnos = _sweep_values(request.ebno_db_start, request.ebno_db_stop, request.ebno_db_step)
+        return asdict(
+            run_cdl_mimo_sweep(
+                modulation=request.modulation,
+                cdl_model=request.cdl_model,
+                ebno_db_values=ebnos,
+                batch_size=request.batch_size,
+                speed_mps=request.speed_mps,
+                seed=request.seed,
+            )
+        )
+
+    @app.post("/api/experiments/ris", dependencies=[Depends(require_api_key)])
+    def run_ris_experiment(request: RisRequest) -> dict[str, object]:
+        ebnos = _sweep_values(request.ebno_db_start, request.ebno_db_stop, request.ebno_db_step)
+        return asdict(
+            run_ris_sweep(
+                modulation=request.modulation,
+                num_elements=request.num_elements,
+                ebno_db_values=ebnos,
+                bit_count=request.bit_count,
+                seed=request.seed,
+            )
+        )
+
+    @app.post("/api/experiments/mu-mimo", dependencies=[Depends(require_api_key)])
+    def run_mu_mimo_experiment(request: MuMimoRequest) -> dict[str, object]:
+        snrs = _sweep_values(request.snr_db_start, request.snr_db_stop, request.snr_db_step)
+        return asdict(
+            run_mu_mimo_sweep(
+                snr_db_values=snrs,
+                num_trials=request.num_trials,
+                seed=request.seed,
+            )
+        )
+
+    @app.post("/api/experiments/shaping", dependencies=[Depends(require_api_key)])
+    def run_shaping_experiment(request: ShapingRequest) -> dict[str, object]:
+        return asdict(
+            run_geometric_shaping_benchmark(
+                ebno_db=request.ebno_db,
+                train_steps=request.train_steps,
+                seed=request.seed,
+            )
+        )
 
     return app
 
