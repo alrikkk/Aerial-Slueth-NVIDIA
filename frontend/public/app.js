@@ -24,10 +24,16 @@ const overlayRunsBtn = document.getElementById("overlay-runs-btn");
 const loadConfigBtn = document.getElementById("load-config-btn");
 const exportCsvBtn = document.getElementById("export-csv-btn");
 const exportJsonBtn = document.getElementById("export-json-btn");
+const exportPyBtn = document.getElementById("export-py-btn");
+const exportMcsBtn = document.getElementById("export-mcs-btn");
 const exportSvgBtn = document.getElementById("export-svg-btn");
 const exportPngBtn = document.getElementById("export-png-btn");
 const copyLatexBtn = document.getElementById("copy-latex-btn");
 const deleteRunBtn = document.getElementById("delete-run-btn");
+const diffBoxEl = document.getElementById("diff-box");
+const axisToggleBtn = document.getElementById("axis-toggle-btn");
+const lab6gFormEl = document.getElementById("lab6g-form");
+let xAxisMode = "ebno";
 const refreshRunsBtn = document.getElementById("refresh-runs-btn");
 const formErrorEl = document.getElementById("form-error");
 const runsListEl = document.getElementById("runs-list");
@@ -49,7 +55,180 @@ let chartMetric = "ber";
 function bitsPerSym(mod) {
   if (mod === "16qam") return 4;
   if (mod === "64qam") return 6;
+  if (mod === "256qam") return 8;
+  if (mod === "1024qam") return 10;
   return 2;
+}
+
+function displayX(run, ebnoDb) {
+  if (xAxisMode === "esno") {
+    const k = bitsPerSym(run.request?.modulation);
+    const rate = run.coding === "ldpc" || run.coding === "polar" ? Number(run.coderate || 0.5) : 1.0;
+    return ebnoDb + 10 * Math.log10(Math.max(0.01, k * rate));
+  }
+  return ebnoDb;
+}
+
+function interpEbnoAtTarget(points, target, field = "observed_ber") {
+  const valid = points
+    .filter((p) => p[field] !== null && p[field] !== undefined && p[field] > 0)
+    .sort((a, b) => a.ebno_db - b.ebno_db);
+  for (let i = 0; i < valid.length - 1; i++) {
+    const a = valid[i];
+    const b = valid[i + 1];
+    const va = a[field];
+    const vb = b[field];
+    if ((va >= target && vb <= target) || (va <= target && vb >= target)) {
+      const la = Math.log10(va);
+      const lb = Math.log10(vb);
+      const lt = Math.log10(target);
+      const frac = Math.abs(lb - la) > 1e-12 ? (lt - la) / (lb - la) : 0;
+      return a.ebno_db + frac * (b.ebno_db - a.ebno_db);
+    }
+  }
+  return null;
+}
+
+function handleExportPy() {
+  if (!currentRuns.length) return;
+  const r = currentRuns[0].request;
+  const script = [
+    "#!/usr/bin/env python3",
+    `# Reproduces Sionna Link Lab run ${currentRuns[0].id}`,
+    "from sionna_link_lab.models import SimulationRequest",
+    "from sionna_link_lab.simulator import run_simulation",
+    "",
+    "req = SimulationRequest(",
+    `    modulation=${JSON.stringify(r.modulation)},`,
+    `    coding=${JSON.stringify(r.coding || "uncoded")},`,
+    `    code_rate=${Number(r.code_rate ?? 0.5)},`,
+    `    channel=${JSON.stringify(r.channel || "awgn")},`,
+    `    ebno_db_start=${Number(r.ebno_db_start ?? 0)},`,
+    `    ebno_db_stop=${Number(r.ebno_db_stop ?? 8)},`,
+    `    ebno_db_step=${Number(r.ebno_db_step ?? 1)},`,
+    `    bit_count=${Number(r.bit_count ?? 100000)},`,
+    `    harq_max_tx=${Number(r.harq_max_tx ?? 1)},`,
+    `    seed=${Number(r.seed ?? 42)},`,
+    ")",
+    "run = run_simulation(req)",
+    'print(f"BER points: {len(run.points)}, runtime={run.runtime_seconds}s")',
+    "for p in run.points:",
+    '    print(f"  {p.ebno_db:5.1f} dB | BER={p.observed_ber:.3e} | BLER={p.observed_bler}")',
+  ].join("\n");
+  downloadBlob(`repro_${currentRuns[0].id.slice(0, 8)}.py`, script, "text/x-python;charset=utf-8");
+}
+
+function handleExportMcs() {
+  if (!currentRuns.length) return;
+  const targets = [0.1, 0.01, 0.001];
+  const lines = ["run_id,modulation,coding,coderate,metric,target_err_rate,min_ebno_db"];
+  for (const run of currentRuns) {
+    const useBler = run.points.some((p) => p.observed_bler !== null && p.observed_bler !== undefined);
+    const field = useBler ? "observed_bler" : "observed_ber";
+    for (const t of targets) {
+      const db = interpEbnoAtTarget(run.points, t, field);
+      lines.push(
+        [
+          run.id.slice(0, 8),
+          run.request.modulation,
+          run.coding,
+          Number(run.coderate || 1).toFixed(4),
+          useBler ? "BLER" : "BER",
+          t,
+          db !== null ? db.toFixed(2) : "",
+        ].join(",")
+      );
+    }
+  }
+  downloadBlob(`mcs_table_${currentRuns[0].id.slice(0, 8)}.csv`, lines.join("\n"), "text/csv;charset=utf-8");
+}
+
+async function handleLab6gSubmit(event) {
+  event.preventDefault();
+  showFormError("");
+  const btn = lab6gFormEl.querySelector("button[type=submit]");
+  btn.disabled = true;
+  try {
+    const fd = new FormData(lab6gFormEl);
+    const exp = String(fd.get("lab_experiment"));
+    const seed = Number(fd.get("seed") || 42);
+    const param = Number(fd.get("param") || 32);
+
+    if (exp === "papr") {
+      const res = await apiJson("/api/experiments/papr", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ modulation: "16qam", fft_size: 64, num_symbols: 512, seed }),
+      });
+      const r1 = makeSyntheticRun("ofdm-papr", "16qam", "uncoded", "papr", seed, 0, `OFDM (med ${res.ofdm_median_papr_db} dB)`,
+        res.points.map((p) => ({ ebno_db: p.threshold_db, bit_count: res.num_symbols, error_count: Math.round(p.ofdm_ccdf * res.num_symbols), observed_ber: p.ofdm_ccdf, theoretical_ber: 0, theoretical_sigma: 0, low_error_warning: null })));
+      const r2 = makeSyntheticRun("dfts-papr", "16qam", "uncoded", "papr", seed, 0, `DFT-s-OFDM (med ${res.dfts_median_papr_db} dB)`,
+        res.points.map((p) => ({ ebno_db: p.threshold_db, bit_count: res.num_symbols, error_count: Math.round(p.dfts_ofdm_ccdf * res.num_symbols), observed_ber: p.dfts_ofdm_ccdf, theoretical_ber: 0, theoretical_sigma: 0, low_error_warning: null })));
+      renderRuns([r1, r2]);
+      chartTitleEl.textContent = "PAPR CCDF — OFDM vs. DFT-s-OFDM (Threshold dB on X-axis)";
+    } else if (exp === "otfs") {
+      const res = await apiJson("/api/experiments/otfs", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ modulation: "qpsk", speed_mps: param || 120, seed }),
+      });
+      const r1 = makeSyntheticRun("otfs", "qpsk", "uncoded", "otfs", seed, res.runtime_seconds, `OTFS (${res.speed_mps} m/s)`,
+        res.points.map((p) => ({ ebno_db: p.ebno_db, bit_count: 10000, error_count: Math.round(p.otfs_ber * 10000), observed_ber: p.otfs_ber, theoretical_ber: 0, theoretical_sigma: 0, low_error_warning: null })));
+      const r2 = makeSyntheticRun("otfs-ofdm", "qpsk", "uncoded", "ofdm", seed, res.runtime_seconds, `OFDM (${res.speed_mps} m/s)`,
+        res.points.map((p) => ({ ebno_db: p.ebno_db, bit_count: 10000, error_count: Math.round(p.ofdm_ber * 10000), observed_ber: p.ofdm_ber, theoretical_ber: 0, theoretical_sigma: 0, low_error_warning: null })));
+      renderRuns([r1, r2]);
+      chartTitleEl.textContent = `OTFS vs. OFDM — Doubly-Selective Channel (${res.speed_mps} m/s)`;
+    } else if (exp === "cdl") {
+      const res = await apiJson("/api/experiments/cdl", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ modulation: "qpsk", cdl_model: "A", speed_mps: Math.max(0, Math.min(300, param || 3)), seed }),
+      });
+      const r1 = makeSyntheticRun("cdl-a", "qpsk", "uncoded", "cdl-a", seed, res.runtime_seconds, `CDL-A 1×2 (${res.speed_mps} m/s)`,
+        res.points.map((p) => ({ ebno_db: p.ebno_db, bit_count: 10000, error_count: Math.round(p.ber * 10000), observed_ber: p.ber, theoretical_ber: 0, theoretical_sigma: 0, low_error_warning: null })));
+      renderRuns([r1]);
+      chartTitleEl.textContent = `3GPP CDL-A Spatial 1×2 SIMO-OFDM (${res.speed_mps} m/s)`;
+    } else if (exp === "ris") {
+      const nEl = Math.max(4, Math.min(128, Math.round(param || 32)));
+      const res = await apiJson("/api/experiments/ris", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ modulation: "qpsk", num_elements: nEl, seed }),
+      });
+      const r1 = makeSyntheticRun("ris-rand", "qpsk", "uncoded", "ris", seed, 0, `Random RIS (N=${nEl})`,
+        res.points.map((p) => ({ ebno_db: p.ebno_db, bit_count: 60000, error_count: Math.round(p.random_ris_ber * 60000), observed_ber: p.random_ris_ber, theoretical_ber: 0, theoretical_sigma: 0, low_error_warning: null })));
+      const r2 = makeSyntheticRun("ris-coh", "qpsk", "uncoded", "ris", seed, 0, `Coherent RIS (N=${nEl})`,
+        res.points.map((p) => ({ ebno_db: p.ebno_db, bit_count: 60000, error_count: Math.round(p.coherent_ris_ber * 60000), observed_ber: p.coherent_ris_ber, theoretical_ber: 0, theoretical_sigma: 0, low_error_warning: null })));
+      renderRuns([r1, r2]);
+      chartTitleEl.textContent = `RIS Phase Alignment — Random vs. Coherent (N=${nEl})`;
+    } else if (exp === "mu-mimo") {
+      const res = await apiJson("/api/experiments/mu-mimo", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ seed }),
+      });
+      const r1 = makeSyntheticRun("mu-zf", "qpsk", "uncoded", "mu-mimo", seed, 0, "MU-MIMO ZF (bps/Hz)",
+        res.points.map((p) => ({ ebno_db: p.snr_db, bit_count: 1000, error_count: 0, observed_ber: p.zf_sum_rate_bps_hz, theoretical_ber: 0, theoretical_sigma: 0, low_error_warning: null })));
+      const r2 = makeSyntheticRun("mu-mmse", "qpsk", "uncoded", "mu-mimo", seed, 0, "MU-MIMO MMSE (bps/Hz)",
+        res.points.map((p) => ({ ebno_db: p.snr_db, bit_count: 1000, error_count: 0, observed_ber: p.mmse_sum_rate_bps_hz, theoretical_ber: 0, theoretical_sigma: 0, low_error_warning: null })));
+      renderRuns([r1, r2]);
+      chartTitleEl.textContent = "2-User MU-MIMO Sum-Rate (bps/Hz) — ZF vs. MMSE (Linear Values)";
+    } else if (exp === "shaping") {
+      const steps = Math.max(20, Math.min(400, Math.round(param || 120)));
+      const res = await apiJson("/api/experiments/shaping", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ebno_db: 10.0, train_steps: steps, seed }),
+      });
+      renderConstellation(res.learned_constellation || [], res.ebno_db, `Shaped BER ${res.shaped_ber_at_ebno} vs uniform ${res.uniform_ber_at_ebno}`);
+      chartTitleEl.textContent = `Geometric Shaping (16-pt) — Shaped BER ${res.shaped_ber_at_ebno} vs. Uniform ${res.uniform_ber_at_ebno}`;
+      chartMetaEl.textContent = `${res.train_steps} steps @ ${res.ebno_db} dB · learned constellation shown below.`;
+    }
+  } catch (err) {
+    showFormError(err.message);
+  } finally {
+    btn.disabled = false;
+  }
 }
 
 function goodputBitsPerSym(run, pt) {
@@ -290,6 +469,8 @@ function parseCodingOption(raw) {
   if (val === "ldpc-2-3") return { coding: "ldpc", code_rate: 2 / 3 };
   if (val === "ldpc-3-4") return { coding: "ldpc", code_rate: 0.75 };
   if (val === "ldpc-5-6") return { coding: "ldpc", code_rate: 5 / 6 };
+  if (val === "polar-scl") return { coding: "polar", code_rate: 0.5, polar_decoder_type: "SCL" };
+  if (val === "polar-sc") return { coding: "polar", code_rate: 0.5, polar_decoder_type: "SC" };
   if (val === "ldpc") return { coding: "ldpc", code_rate: 0.5 };
   return { coding: "uncoded", code_rate: 0.5 };
 }
@@ -298,11 +479,15 @@ function readFormPayload() {
   const fd = new FormData(formEl);
   const labelRaw = String(fd.get("label") || "").trim();
   const targetRaw = String(fd.get("target_errors") || "").trim();
-  const { coding, code_rate } = parseCodingOption(fd.get("coding"));
+  const { coding, code_rate, polar_decoder_type } = parseCodingOption(fd.get("coding"));
   return {
     modulation: String(fd.get("modulation")),
     coding,
     code_rate,
+    ldpc_iterations: Number(fd.get("ldpc_iterations") || 20),
+    ldpc_k: Number(fd.get("ldpc_k") || 500),
+    polar_decoder_type: polar_decoder_type || "SCL",
+    harq_max_tx: Number(fd.get("harq_max_tx") || 1),
     channel: String(fd.get("channel") || "awgn"),
     ebno_db_start: Number(fd.get("ebno_db_start")),
     ebno_db_stop: Number(fd.get("ebno_db_stop")),
@@ -1272,6 +1457,36 @@ function renderMetadata(runs) {
         </div>`
     )
     .join("");
+
+  if (runs.length >= 2 && diffBoxEl) {
+    const diffs = [];
+    const fields = [
+      ["Mod", (r) => r.request?.modulation],
+      ["Coding", (r) => `${r.coding} (r=${Number(r.coderate || 1).toFixed(2)})`],
+      ["Channel", (r) => r.channel],
+      ["Seed", (r) => String(r.request?.seed)],
+      ["Bits/pt", (r) => String(r.request?.bit_count)],
+      ["HARQ TX", (r) => String(r.request?.harq_max_tx ?? 1)],
+    ];
+    for (const [label, fn] of fields) {
+      const vals = [...new Set(runs.map(fn))];
+      if (vals.length > 1) diffs.push(`${label}: ${vals.join(" vs ")}`);
+    }
+    const db0 = interpEbnoAtTarget(runs[0].points, 1e-3, "observed_ber");
+    const db1 = interpEbnoAtTarget(runs[1].points, 1e-3, "observed_ber");
+    const gainNote =
+      db0 !== null && db1 !== null
+        ? ` · Gain @ BER=1e-3: ${(db0 - db1).toFixed(2)} dB`
+        : "";
+    if (diffs.length || gainNote) {
+      diffBoxEl.hidden = false;
+      diffBoxEl.textContent = `Compare diff: ${diffs.join(" · ") || "same config"}${gainNote}`;
+    } else {
+      diffBoxEl.hidden = true;
+    }
+  } else if (diffBoxEl) {
+    diffBoxEl.hidden = true;
+  }
 }
 
 function renderTable(runs) {
@@ -1837,10 +2052,18 @@ overlayRunsBtn.addEventListener("click", handleOverlaySelected);
 loadConfigBtn.addEventListener("click", handleLoadIntoForm);
 exportCsvBtn.addEventListener("click", handleExportCsv);
 exportJsonBtn.addEventListener("click", handleExportJson);
+exportPyBtn.addEventListener("click", handleExportPy);
+exportMcsBtn.addEventListener("click", handleExportMcs);
 exportSvgBtn.addEventListener("click", handleExportSvg);
 exportPngBtn.addEventListener("click", handleExportPng);
 copyLatexBtn.addEventListener("click", handleCopyLatex);
 deleteRunBtn.addEventListener("click", handleDeleteCurrentRun);
+lab6gFormEl.addEventListener("submit", handleLab6gSubmit);
+axisToggleBtn.addEventListener("click", () => {
+  xAxisMode = xAxisMode === "ebno" ? "esno" : "ebno";
+  axisToggleBtn.textContent = xAxisMode === "ebno" ? "Eb/N0" : "Es/N0";
+  if (currentRuns.length) renderChart(currentRuns);
+});
 refreshRunsBtn.addEventListener("click", loadRunsList);
 
 initTheme();
