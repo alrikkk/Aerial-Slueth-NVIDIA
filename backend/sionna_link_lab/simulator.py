@@ -19,6 +19,7 @@ from sionna_link_lab.models import (
     LDPC_CODE_RATE,
     LDPC_INFO_BITS,
     MIN_RELIABLE_ERRORS,
+    POLAR_INFO_BITS,
     SimulationRequest,
     SimulationRun,
     SweepPoint,
@@ -103,6 +104,8 @@ def run_simulation(request: SimulationRequest) -> SimulationRun:
     device = "cpu"
     k = bits_per_symbol(request.modulation)
     is_ldpc = request.coding == "ldpc"
+    is_polar = request.coding == "polar"
+    is_coded = is_ldpc or is_polar
     is_rayleigh = request.channel == "rayleigh"
     is_rician = request.channel == "rician"
     k_lin = 10.0 ** (request.rician_k_db / 10.0) if is_rician else 0.0
@@ -129,16 +132,17 @@ def run_simulation(request: SimulationRequest) -> SimulationRun:
         if is_ldpc:
             from sionna.phy.fec.ldpc import LDPC5GDecoder, LDPC5GEncoder
 
+            info_k = request.ldpc_k
             n_raw = max(
-                LDPC_INFO_BITS + 1,
-                int(round(LDPC_INFO_BITS / request.code_rate)),
+                info_k + 1,
+                int(round(info_k / request.code_rate)),
             )
-            ldpc_n = n_raw if n_raw % k == 0 else n_raw + (k - (n_raw % k))
-            coderate = LDPC_INFO_BITS / ldpc_n
-            num_codewords = request.bit_count // LDPC_INFO_BITS
+            coded_n = n_raw if n_raw % k == 0 else n_raw + (k - (n_raw % k))
+            coderate = info_k / coded_n
+            num_codewords = request.bit_count // info_k
             encoder = LDPC5GEncoder(
-                k=LDPC_INFO_BITS,
-                n=ldpc_n,
+                k=info_k,
+                n=coded_n,
                 num_bits_per_symbol=k,
                 device=device,
             )
@@ -146,13 +150,34 @@ def run_simulation(request: SimulationRequest) -> SimulationRun:
                 encoder,
                 hard_out=True,
                 return_infobits=True,
-                num_iter=20,
+                num_iter=request.ldpc_iterations,
                 device=device,
             )
             demapper = Demapper("app", "qam", k, hard_out=False, device=device)
 
             def _make_batch() -> tuple[torch.Tensor, torch.Tensor]:
-                b = source([num_codewords, LDPC_INFO_BITS])
+                b = source([num_codewords, info_k])
+                return b, mapper(encoder(b))
+
+        elif is_polar:
+            from sionna.phy.fec.polar import Polar5GDecoder, Polar5GEncoder
+
+            info_k = POLAR_INFO_BITS
+            n_raw = max(info_k + 1, int(round(info_k / request.code_rate)))
+            coded_n = n_raw if n_raw % k == 0 else n_raw + (k - (n_raw % k))
+            coderate = info_k / coded_n
+            num_codewords = request.bit_count // info_k
+            encoder = Polar5GEncoder(k=info_k, n=coded_n, device=device)
+            decoder = Polar5GDecoder(
+                encoder,
+                dec_type=request.polar_decoder_type,
+                list_size=8,
+                device=device,
+            )
+            demapper = Demapper("app", "qam", k, hard_out=False, device=device)
+
+            def _make_batch() -> tuple[torch.Tensor, torch.Tensor]:
+                b = source([num_codewords, info_k])
                 return b, mapper(encoder(b))
 
         else:
@@ -163,7 +188,7 @@ def run_simulation(request: SimulationRequest) -> SimulationRun:
                 b = source([1, request.bit_count])
                 return b, mapper(b)
 
-        def _transmit_and_decode(
+        def _channel_llrs_or_bits(
             symbols: torch.Tensor, no: torch.Tensor
         ) -> torch.Tensor:
             if is_rayleigh or is_rician:
@@ -184,11 +209,28 @@ def run_simulation(request: SimulationRequest) -> SimulationRun:
             else:
                 equalized = awgn(symbols, no)
                 no_eff = no
-
-            if is_ldpc:
-                llrs = demapper(equalized, no_eff)
-                return decoder(llrs)
             return demapper(equalized, no_eff)
+
+        def _transmit_and_decode(
+            bits: torch.Tensor, symbols: torch.Tensor, no: torch.Tensor
+        ) -> torch.Tensor:
+            if not is_coded:
+                return _channel_llrs_or_bits(symbols, no)
+            # First transmission
+            llr_acc = _channel_llrs_or_bits(symbols, no)
+            decoded = decoder(llr_acc)
+            # HARQ Chase Combining: retransmit and soft-combine LLRs for failed blocks
+            if request.harq_max_tx > 1:
+                for _ in range(1, request.harq_max_tx):
+                    failed = (bits != decoded).any(dim=-1)
+                    if not bool(failed.any().item()):
+                        break
+                    extra_llr = _channel_llrs_or_bits(symbols, no)
+                    mask = failed.unsqueeze(-1)
+                    llr_acc = torch.where(mask, llr_acc + extra_llr, llr_acc)
+                    redecoded = decoder(llr_acc)
+                    decoded = torch.where(mask, redecoded, decoded)
+            return decoded
 
         # In fixed-bit mode, reuse one source/symbol batch across Eb/N0 points
         # (preserves exact reproducibility with earlier uncoded AWGN baselines).
@@ -206,22 +248,22 @@ def run_simulation(request: SimulationRequest) -> SimulationRun:
 
             if fixed_batch is not None:
                 bits, symbols = fixed_batch
-                decoded = _transmit_and_decode(symbols, no)
+                decoded = _transmit_and_decode(bits, symbols, no)
                 bit_errs = bits != decoded
                 total_bits = int(bits.numel())
                 total_errors = int(bit_errs.sum().item())
-                if is_ldpc:
+                if is_coded:
                     total_blocks = int(bits.shape[0])
                     total_block_errors = int(bit_errs.any(dim=-1).sum().item())
             else:
                 assert request.target_errors is not None
                 while total_errors < request.target_errors and total_bits < max_bits_cap:
                     bits, symbols = _make_batch()
-                    decoded = _transmit_and_decode(symbols, no)
+                    decoded = _transmit_and_decode(bits, symbols, no)
                     bit_errs = bits != decoded
                     total_bits += int(bits.numel())
                     total_errors += int(bit_errs.sum().item())
-                    if is_ldpc:
+                    if is_coded:
                         total_blocks += int(bits.shape[0])
                         total_block_errors += int(bit_errs.any(dim=-1).sum().item())
 
@@ -247,11 +289,11 @@ def run_simulation(request: SimulationRequest) -> SimulationRun:
                     theoretical_ber=theory,
                     theoretical_sigma=sigma,
                     low_error_warning=warning,
-                    block_count=total_blocks if is_ldpc else None,
-                    block_error_count=total_block_errors if is_ldpc else None,
+                    block_count=total_blocks if is_coded else None,
+                    block_error_count=total_block_errors if is_coded else None,
                     observed_bler=(
                         total_block_errors / total_blocks
-                        if is_ldpc and total_blocks > 0
+                        if is_coded and total_blocks > 0
                         else None
                     ),
                 )
