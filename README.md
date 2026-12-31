@@ -17,11 +17,11 @@ For the macOS CPU baseline, see the `alternate_macos` branch. Full hardware note
 ## What is in here
 
 - `backend/sionna_link_lab/gpu_runner.py` — CUDA-accelerated Sionna PHY runner (`probe_nvidia_environment`, `run_gpu_simulation`, `run_with_fallback`). FastAPI defaults to `run_with_fallback` on this branch (uses CUDA when available, falls back to CPU otherwise).
-- `backend/sionna_link_lab/` — FastAPI backend (with security headers & tightened CORS), CPU fallback simulator (QPSK / 16-QAM / 64-QAM, AWGN, Rayleigh & Rician flat fading, adaptive `target_errors`, 5G LDPC `r=1/2, 2/3, 3/4, 5/6` with BLER tracking, `git_sha` provenance), OFDM + 3GPP TDL-A/B/C (`ofdm.py`), PyTorch neural LLR demapper benchmark (`neural_demapper.py`), phase-noise & finite-bit ADC quantization with I/Q constellation (`impairments.py`), 2×2 MIMO Alamouti STBC (`mimo.py`), exact/MGF analytical BER formulas, lazy SQLite store (explicitly closed connections, delete), Matplotlib PNG export, and CLI.
-- `frontend/` — zero-dependency Node.js static server + reverse proxy (`server.js`, hardened with CSP, security headers, 1 MB body cap, 120s timeout, and path-traversal check) and browser dashboard (`public/`) with mode tabs (**Link**, **OFDM**, **Neural**, **RF**, **MIMO**), interactive log-scale SVG chart (zoom/pan, 95% Wilson CI whiskers, tooltips), I/Q constellation scatter plot, light/dark mode, **Compare QPSK vs 16-QAM**, **Compare LDPC vs Uncoded**, **Overlay** any saved runs, **Load into form**, **CSV/JSON/SVG/2× PNG/Copy LaTeX** export, and delete.
+- `backend/sionna_link_lab/` — FastAPI backend (with security headers & tightened CORS), CPU fallback simulator (QPSK / 16-QAM / 64-QAM, AWGN, Rayleigh & Rician flat fading, adaptive `target_errors`, 5G LDPC `r=1/2, 2/3, 3/4, 5/6` with BLER tracking, `git_sha` provenance), OFDM + 3GPP TDL-A/B/C with Doppler `speed_mps` & `perfect`/`ls`/`lmmse` CSI (`ofdm.py`), PyTorch neural LLR demapper benchmark (`neural_demapper.py`), phase-noise & finite-bit ADC quantization with I/Q constellation (`impairments.py`), 2×2 MIMO Alamouti STBC & ZF spatial multiplexing (`mimo.py`), exact/MGF analytical BER formulas, lazy SQLite store (explicitly closed connections, delete), Matplotlib PNG export, and CLI (`--config` replay, `--code-rate`, BLER output).
+- `frontend/` — zero-dependency Node.js static server + reverse proxy (`server.js`, hardened with CSP, security headers, 1 MB body cap, 120s timeout, and path-traversal check) and browser dashboard (`public/`) with mode tabs (**Link**, **OFDM**, **Neural**, **RF**, **MIMO**), interactive chart with **`BER | BLER | Goodput`** toggle (zoom/pan, 95% Wilson CI whiskers, tooltips), I/Q constellation scatter plot, light/dark mode, **Compare QPSK vs 16-QAM**, **Compare LDPC vs Uncoded**, **Overlay** any saved runs, **Load into form**, **CSV/JSON/SVG/2× PNG/Copy LaTeX** export, and delete.
 - `notebooks/` — Google Colab T4 notebook (`sionna_link_lab_colab.ipynb`) to run this branch on a free CUDA GPU.
 - `experiments/` — optional standalone Sionna RT LLVM smoke test (`sionna_rt_llvm_demo.py`).
-- `tests/` — `pytest` suite (**40 tests**) including `test_gpu_runner.py`, `test_mimo.py`, and LDPC BLER/code-rate checks.
+- `tests/` — `pytest` suite (**42 tests**) including `test_gpu_runner.py`, `test_mimo.py` (Alamouti + ZF mux), `test_ofdm.py` (Doppler + LMMSE), `test_cli_config.py`, and LDPC BLER/code-rate checks.
 
 ## Setup (Windows / NVIDIA GPU)
 
@@ -89,7 +89,7 @@ node --check frontend/server.js frontend/public/app.js
 
 - `run_gpu_simulation()` requires CUDA and raises a `RuntimeError` with setup guidance when CUDA is unavailable; `run_with_fallback()` uses CUDA when present and falls back to the CPU simulator otherwise.
 - FastAPI endpoints on this branch default to `gpu_runner.run_with_fallback`.
-- Supports QPSK, 16-QAM, and 64-QAM, AWGN, Rayleigh & Rician flat fading (perfect CSI), uncoded and 5G LDPC (`k=500`, `r=1/2, 2/3, 3/4, 5/6`, with BLER tracking), and 2×2 Alamouti STBC. Dashed reference curves always show the *uncoded* analytical BER for the chosen channel.
+- Supports QPSK, 16-QAM, and 64-QAM, AWGN, Rayleigh & Rician flat fading (perfect CSI), uncoded and 5G LDPC (`k=500`, `r=1/2, 2/3, 3/4, 5/6`, with BLER tracking), OFDM + TDL (`perfect`/`ls`/`lmmse` CSI + Doppler), and 2×2 Alamouti STBC & ZF spatial multiplexing. Dashed reference curves always show the *uncoded* analytical BER for the chosen channel.
 - This is a local PHY simulation for learning and reproducibility, not a claim of 5G or 6G system performance.
 
 ## License & citation
