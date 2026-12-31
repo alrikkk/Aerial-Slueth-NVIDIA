@@ -19,6 +19,7 @@ class MimoPoint:
     siso_ber: float
     alamouti_2x2_ber: float
     spatial_mux_2x2_ber: float = 0.0
+    lmmse_mux_2x2_ber: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -28,6 +29,7 @@ class MimoSweepResult:
     seed: int
     runtime_seconds: float
     points: list[MimoPoint]
+    mean_cond_number: float = 1.0
 
 
 def run_alamouti_2x2_sweep(
@@ -89,6 +91,13 @@ def run_alamouti_2x2_sweep(
             min=1e-12,
         )
         h_siso_sq = torch.clamp(h11.abs().square(), min=1e-12)
+        h_mat = torch.stack(
+            [torch.stack([h11, h12], dim=-1), torch.stack([h21, h22], dim=-1)],
+            dim=-2,
+        )
+        svals = torch.linalg.svdvals(h_mat)
+        cond_nums = svals[:, 0] / torch.clamp(svals[:, 1], min=1e-6)
+        mean_cond = round(float(torch.clamp(cond_nums, max=1e3).mean().item()), 3)
 
         points: list[MimoPoint] = []
         for ebno_db in ebno_list:
@@ -154,12 +163,35 @@ def run_alamouti_2x2_sweep(
             dec_sm = demapper(sm_syms.reshape(1, -1), no_sm.reshape(1, -1))
             spatial_mux_ber = float((bits != dec_sm).float().mean().item())
 
+            # 2x2 Spatial Multiplexing with LMMSE equalization:
+            # W = (H_eff^H H_eff + no * I)^{-1} H_eff^H, H_eff = H / sqrt(2)
+            h_eff = h_mat * inv_sqrt2
+            h_eff_h = h_eff.conj().transpose(-2, -1)
+            gram = torch.matmul(h_eff_h, h_eff) + no * torch.eye(2, device=device, dtype=h_eff.dtype)
+            w_lmmse = torch.linalg.solve(gram, h_eff_h)
+            y_vec = torch.stack([y1_sm, y2_sm], dim=-1).unsqueeze(-1)
+            x_lmmse = torch.matmul(w_lmmse, y_vec).squeeze(-1)
+            w_gain = torch.matmul(w_lmmse, h_eff).diagonal(dim1=-2, dim2=-1).real
+            w_gain = torch.clamp(w_gain, min=1e-6)
+            x_lmmse_unb = x_lmmse / w_gain
+            w_noise = w_lmmse.abs().square().sum(dim=-1)
+            no_lmmse = (no * w_noise) / w_gain.square()
+            lm_syms = torch.empty_like(syms)
+            lm_syms[0::2] = x_lmmse_unb[:, 0]
+            lm_syms[1::2] = x_lmmse_unb[:, 1]
+            no_lm = torch.empty_like(no_lmmse.reshape(-1))
+            no_lm[0::2] = no_lmmse[:, 0]
+            no_lm[1::2] = no_lmmse[:, 1]
+            dec_lm = demapper(lm_syms.reshape(1, -1), no_lm.reshape(1, -1))
+            lmmse_mux_ber = float((bits != dec_lm).float().mean().item())
+
             points.append(
                 MimoPoint(
                     ebno_db=float(ebno_db),
                     siso_ber=siso_ber,
                     alamouti_2x2_ber=mimo_ber,
                     spatial_mux_2x2_ber=spatial_mux_ber,
+                    lmmse_mux_2x2_ber=lmmse_mux_ber,
                 )
             )
 
@@ -169,4 +201,5 @@ def run_alamouti_2x2_sweep(
         seed=seed,
         runtime_seconds=round(time.perf_counter() - t0, 4),
         points=points,
+        mean_cond_number=mean_cond,
     )
