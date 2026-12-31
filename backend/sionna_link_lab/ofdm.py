@@ -12,6 +12,7 @@ from typing import Literal
 from sionna_link_lab.theory import bits_per_symbol
 
 TdlModel = Literal["A", "B", "C"]
+CsiMode = Literal["perfect", "ls", "lmmse"]
 
 _OFDM_LOCK = threading.Lock()
 
@@ -35,6 +36,7 @@ class OfdmSweepResult:
     seed: int
     points: list[OfdmPoint]
     runtime_seconds: float
+    csi_mode: CsiMode = "perfect"
 
 
 def run_ofdm_tdl_sweep(
@@ -46,6 +48,7 @@ def run_ofdm_tdl_sweep(
     carrier_frequency_ghz: float = 3.5,
     speed_mps: float = 3.0,
     perfect_csi: bool = True,
+    csi_mode: CsiMode | None = None,
     seed: int = 42,
 ) -> OfdmSweepResult:
     """Run a seeded SISO OFDM sweep over a 3GPP TDL-A/B/C multipath channel.
@@ -71,6 +74,13 @@ def run_ofdm_tdl_sweep(
 
     if tdl_model not in ("A", "B", "C"):
         raise ValueError(f"Unsupported TDL model '{tdl_model}'. Choose A, B, or C.")
+
+    resolved_csi: CsiMode = (
+        csi_mode if csi_mode is not None else ("perfect" if perfect_csi else "ls")
+    )
+    if resolved_csi not in ("perfect", "ls", "lmmse"):
+        raise ValueError(f"Unsupported csi_mode '{resolved_csi}'. Choose perfect, ls, or lmmse.")
+    is_perfect = resolved_csi == "perfect"
 
     ebno_list = ebno_db_values if ebno_db_values is not None else [0.0, 5.0, 10.0, 15.0]
     k = bits_per_symbol(modulation)
@@ -114,7 +124,8 @@ def run_ofdm_tdl_sweep(
         )
         remove_nulled = RemoveNulledSubcarriers(rg, device=device)
         sm = StreamManagement(np.array([[1]]), 1)
-        ls_est = LSChannelEstimator(rg, interpolation_type="nn", device=device)
+        interp_type = "lin_time_avg" if resolved_csi == "lmmse" else "nn"
+        ls_est = LSChannelEstimator(rg, interpolation_type=interp_type, device=device)
         lmmse_eq = LMMSEEqualizer(rg, sm, device=device)
         demapper = Demapper("app", "qam", k, hard_out=True, device=device)
 
@@ -127,7 +138,7 @@ def run_ofdm_tdl_sweep(
         for ebno_db in ebno_list:
             no = ebnodb2no(ebno_db, k, 1.0, resource_grid=rg, device=device)
             y, h_freq = channel(x_rg, no)
-            if perfect_csi:
+            if is_perfect:
                 h_hat = remove_nulled(h_freq)
                 err_var = 0.0
             else:
@@ -150,7 +161,8 @@ def run_ofdm_tdl_sweep(
         delay_spread_ns=delay_spread_ns,
         carrier_frequency_ghz=carrier_frequency_ghz,
         speed_mps=speed_mps,
-        perfect_csi=perfect_csi,
+        perfect_csi=is_perfect,
+        csi_mode=resolved_csi,
         seed=seed,
         points=points,
         runtime_seconds=round(time.perf_counter() - t0, 4),
