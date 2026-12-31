@@ -18,6 +18,7 @@ class MimoPoint:
     ebno_db: float
     siso_ber: float
     alamouti_2x2_ber: float
+    spatial_mux_2x2_ber: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -132,11 +133,33 @@ def run_alamouti_2x2_sweep(
             dec_mimo = demapper(combined.reshape(1, -1), no_eff)
             mimo_ber = float((bits != dec_mimo).float().mean().item())
 
+            # 2x2 Spatial Multiplexing with ZF equalization (2x rate, lower diversity)
+            y1_sm = (h11 * s0 + h12 * s1) * inv_sqrt2 + _cgauss((num_pairs,)) * noise_std
+            y2_sm = (h21 * s0 + h22 * s1) * inv_sqrt2 + _cgauss((num_pairs,)) * noise_std
+            det = h11 * h22 - h12 * h21
+            det_safe = torch.where(det.abs() < 1e-6, torch.full_like(det, 1e-6), det)
+            # Effective H^{-1} scaled for inv_sqrt2 transmit power per antenna
+            sqrt2 = 2.0**0.5
+            x0_hat = (h22 * y1_sm - h12 * y2_sm) * (sqrt2 / det_safe)
+            x1_hat = (-h21 * y1_sm + h11 * y2_sm) * (sqrt2 / det_safe)
+            det_sq = torch.clamp(det_safe.abs().square(), min=1e-12)
+            no_sm0 = (2.0 * no * (h22.abs().square() + h12.abs().square())) / det_sq
+            no_sm1 = (2.0 * no * (h21.abs().square() + h11.abs().square())) / det_sq
+            sm_syms = torch.empty_like(syms)
+            sm_syms[0::2] = x0_hat
+            sm_syms[1::2] = x1_hat
+            no_sm = torch.empty_like(no_sm0.repeat_interleave(2))
+            no_sm[0::2] = no_sm0
+            no_sm[1::2] = no_sm1
+            dec_sm = demapper(sm_syms.reshape(1, -1), no_sm.reshape(1, -1))
+            spatial_mux_ber = float((bits != dec_sm).float().mean().item())
+
             points.append(
                 MimoPoint(
                     ebno_db=float(ebno_db),
                     siso_ber=siso_ber,
                     alamouti_2x2_ber=mimo_ber,
+                    spatial_mux_2x2_ber=spatial_mux_ber,
                 )
             )
 
