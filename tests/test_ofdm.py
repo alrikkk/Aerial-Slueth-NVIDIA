@@ -27,3 +27,19 @@ def test_ofdm_tdl_a_decreases_with_ebno() -> None:
 def test_ofdm_rejects_invalid_tdl_model() -> None:
     with pytest.raises(ValueError, match="Unsupported TDL model"):
         run_ofdm_tdl_sweep(tdl_model="Z")  # type: ignore[arg-type]
+
+
+def test_ofdm_lmmse_and_mobility_speed() -> None:
+    res = run_ofdm_tdl_sweep(
+        modulation="qpsk",
+        tdl_model="A",
+        ebno_db_values=[0.0, 12.0],
+        batch_size=8,
+        speed_mps=30.0,
+        csi_mode="lmmse",
+        seed=42,
+    )
+    assert res.csi_mode == "lmmse"
+    assert res.perfect_csi is False
+    assert res.speed_mps == 30.0
+    assert res.points[1].ber < res.points[0].ber
