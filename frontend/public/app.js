@@ -43,6 +43,34 @@ const tableBodyEl = document.querySelector("#results-table tbody");
 const zoomInBtn = document.getElementById("zoom-in-btn");
 const zoomOutBtn = document.getElementById("zoom-out-btn");
 const zoomResetBtn = document.getElementById("zoom-reset-btn");
+const metricBtns = document.querySelectorAll(".metric-btn");
+let chartMetric = "ber";
+
+function bitsPerSym(mod) {
+  if (mod === "16qam") return 4;
+  if (mod === "64qam") return 6;
+  return 2;
+}
+
+function goodputBitsPerSym(run, pt) {
+  const k = bitsPerSym(run.request?.modulation);
+  const rate = run.coding === "ldpc" ? Number(run.coderate || 0.5) : 1.0;
+  const fail =
+    pt.observed_bler !== null && pt.observed_bler !== undefined
+      ? pt.observed_bler
+      : pt.observed_ber;
+  return Math.max(0, rate * k * (1 - fail));
+}
+
+function pointMetricValue(run, pt) {
+  if (chartMetric === "bler") {
+    return pt.observed_bler !== null && pt.observed_bler !== undefined ? pt.observed_bler : null;
+  }
+  if (chartMetric === "goodput") {
+    return goodputBitsPerSym(run, pt);
+  }
+  return pt.observed_ber;
+}
 
 const CHART_W = 760;
 const CHART_H = 390;
@@ -765,6 +793,8 @@ async function handleOfdmSubmit(event) {
   btn.disabled = true;
   try {
     const fd = new FormData(ofdmFormEl);
+    const csiMode = String(fd.get("csi_mode") || "perfect");
+    const speedMps = Number(fd.get("speed_mps") || 3);
     const payload = {
       modulation: String(fd.get("modulation")),
       tdl_model: String(fd.get("tdl_model")),
@@ -773,7 +803,9 @@ async function handleOfdmSubmit(event) {
       ebno_db_step: Number(fd.get("ebno_db_step")),
       batch_size: Number(fd.get("batch_size")),
       delay_spread_ns: Number(fd.get("delay_spread_ns")),
-      perfect_csi: String(fd.get("perfect_csi")) === "true",
+      speed_mps: speedMps,
+      perfect_csi: csiMode === "perfect",
+      csi_mode: csiMode,
       seed: Number(fd.get("seed")),
     };
     const res = await apiJson("/api/experiments/ofdm", {
@@ -781,14 +813,15 @@ async function handleOfdmSubmit(event) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     });
+    const modeLabel = (res.csi_mode || csiMode).toUpperCase();
     const run = makeSyntheticRun(
-      `ofdm-${res.tdl_model}`,
+      `ofdm-${res.tdl_model}-${modeLabel}`,
       res.modulation,
       "uncoded",
       `TDL-${res.tdl_model}`,
       res.seed,
       res.runtime_seconds,
-      `OFDM TDL-${res.tdl_model} (${res.perfect_csi ? "perfect CSI" : "LS"})`,
+      `OFDM TDL-${res.tdl_model} (${modeLabel}, ${res.speed_mps} m/s)`,
       res.points.map((p) => ({
         ebno_db: p.ebno_db,
         bit_count: p.bit_count,
@@ -801,7 +834,7 @@ async function handleOfdmSubmit(event) {
     );
     activeRunId = res.run_id || null;
     renderRuns([run]);
-    chartTitleEl.textContent = `${res.modulation.toUpperCase()} — OFDM + 3GPP TDL-${res.tdl_model} (${res.perfect_csi ? "Perfect CSI" : "LS Estimator"})`;
+    chartTitleEl.textContent = `${res.modulation.toUpperCase()} — OFDM + 3GPP TDL-${res.tdl_model} (${modeLabel}, ${res.speed_mps} m/s)`;
     await loadRunsList();
   } catch (err) {
     showFormError(err.message);
@@ -1062,13 +1095,32 @@ async function handleMimoSubmit(event) {
         low_error_warning: null,
       }))
     );
+    const muxRun = makeSyntheticRun(
+      "spatial-mux-2x2",
+      res.modulation,
+      "uncoded",
+      "rayleigh",
+      res.seed,
+      res.runtime_seconds,
+      "2x2 Spatial Mux (ZF)",
+      res.points.map((p) => ({
+        ebno_db: p.ebno_db,
+        bit_count: res.bit_count,
+        error_count: Math.round((p.spatial_mux_2x2_ber || 0) * res.bit_count),
+        observed_ber: p.spatial_mux_2x2_ber || 0,
+        theoretical_ber: 0,
+        theoretical_sigma: 0,
+        low_error_warning: null,
+      }))
+    );
     activeRunId = res.run_id || null;
-    renderRuns([sisoRun, mimoRun]);
-    chartTitleEl.textContent = `${res.modulation.toUpperCase()} — SISO Rayleigh vs. 2×2 Alamouti STBC`;
+    renderRuns([sisoRun, mimoRun, muxRun]);
+    chartTitleEl.textContent = `${res.modulation.toUpperCase()} — SISO vs. 2×2 Alamouti vs. Spatial Mux (ZF)`;
     chartMetaEl.textContent = `${res.bit_count.toLocaleString()} bits/point · seed ${res.seed} · ${res.runtime_seconds.toFixed(3)}s on CPU`;
     chartLegendEl.innerHTML = `
-      <span class="legend-item"><span class="swatch" style="background:var(--qpsk)"></span>SISO Rayleigh</span>
-      <span class="legend-item"><span class="swatch" style="background:var(--qam16)"></span>2×2 Alamouti STBC</span>
+      <span class="legend-item"><span class="swatch" style="background:${runColor("siso")}"></span>SISO Rayleigh</span>
+      <span class="legend-item"><span class="swatch" style="background:${runColor("alamouti-2x2")}"></span>2×2 Alamouti STBC</span>
+      <span class="legend-item"><span class="swatch" style="background:${runColor("spatial-mux-2x2")}"></span>2×2 Spatial Mux (ZF)</span>
     `;
     await loadRunsList();
   } catch (err) {
@@ -1262,8 +1314,18 @@ function renderChart(runs) {
   const xSpan = Math.max(1e-6, xMax - xMin);
   const ySpan = Math.max(1e-6, maxExp - minExp);
 
+  const isGoodput = chartMetric === "goodput";
+  const goodputMax = Math.max(
+    1,
+    ...runs.flatMap((r) => r.points.map((p) => goodputBitsPerSym(r, p)))
+  ) * 1.1;
+
   const xScale = (x) => pad.left + ((x - xMin) / xSpan) * innerW;
   const yScale = (y) => {
+    if (isGoodput) {
+      const t = Math.max(0, Math.min(1, y / goodputMax));
+      return pad.top + innerH - t * innerH;
+    }
     const exp = y > 0 ? Math.log10(y) : minExp;
     const t = (exp - minExp) / ySpan;
     return pad.top + innerH - t * innerH;
@@ -1276,38 +1338,63 @@ function renderChart(runs) {
   defs.appendChild(clip);
   chartEl.appendChild(defs);
 
-  // Adaptive Y-axis log ticks (never more than ~8 readable labels)
-  const yStart = Math.ceil(minExp);
-  const yEnd = Math.floor(maxExp);
-  const yCount = Math.max(1, yEnd - yStart);
-  const yTickStep = Math.max(1, Math.ceil(yCount / 8));
-  for (let exp = yEnd; exp >= yStart; exp -= yTickStep) {
-    const py = pad.top + innerH - ((exp - minExp) / ySpan) * innerH;
-    if (py < pad.top - 1 || py > H - pad.bottom + 1) continue;
-    chartEl.appendChild(
-      el("line", {
-        x1: pad.left,
-        x2: W - pad.right,
-        y1: py,
-        y2: py,
-        stroke: colors.grid,
-        "stroke-width": 1,
-      })
-    );
-    chartEl.appendChild(
-      el(
-        "text",
-        {
-          x: pad.left - 10,
-          y: py + 4,
-          fill: colors.muted,
-          "font-size": 11,
-          "text-anchor": "end",
-          "font-family": "ui-monospace, monospace",
-        },
-        `1e${exp}`
-      )
-    );
+  if (isGoodput) {
+    const steps = 5;
+    for (let i = 0; i <= steps; i++) {
+      const val = (goodputMax * i) / steps;
+      const py = pad.top + innerH - (i / steps) * innerH;
+      chartEl.appendChild(
+        el("line", { x1: pad.left, x2: W - pad.right, y1: py, y2: py, stroke: colors.grid, "stroke-width": 1 })
+      );
+      chartEl.appendChild(
+        el(
+          "text",
+          {
+            x: pad.left - 10,
+            y: py + 4,
+            fill: colors.muted,
+            "font-size": 11,
+            "text-anchor": "end",
+            "font-family": "ui-monospace, monospace",
+          },
+          val.toFixed(2)
+        )
+      );
+    }
+  } else {
+    // Adaptive Y-axis log ticks (never more than ~8 readable labels)
+    const yStart = Math.ceil(minExp);
+    const yEnd = Math.floor(maxExp);
+    const yCount = Math.max(1, yEnd - yStart);
+    const yTickStep = Math.max(1, Math.ceil(yCount / 8));
+    for (let exp = yEnd; exp >= yStart; exp -= yTickStep) {
+      const py = pad.top + innerH - ((exp - minExp) / ySpan) * innerH;
+      if (py < pad.top - 1 || py > H - pad.bottom + 1) continue;
+      chartEl.appendChild(
+        el("line", {
+          x1: pad.left,
+          x2: W - pad.right,
+          y1: py,
+          y2: py,
+          stroke: colors.grid,
+          "stroke-width": 1,
+        })
+      );
+      chartEl.appendChild(
+        el(
+          "text",
+          {
+            x: pad.left - 10,
+            y: py + 4,
+            fill: colors.muted,
+            "font-size": 11,
+            "text-anchor": "end",
+            "font-family": "ui-monospace, monospace",
+          },
+          `1e${exp}`
+        )
+      );
+    }
   }
 
   // Adaptive X-axis ticks (~8 readable ticks regardless of zoom level)
@@ -1391,7 +1478,11 @@ function renderChart(runs) {
         "text-anchor": "middle",
         transform: `rotate(-90 18 ${pad.top + innerH / 2})`,
       },
-      "Bit-Error Rate (log scale)"
+      chartMetric === "goodput"
+        ? "Goodput (bits/symbol)"
+        : chartMetric === "bler"
+          ? "Block-Error Rate (log scale)"
+          : "Bit-Error Rate (log scale)"
     )
   );
 
@@ -1479,11 +1570,14 @@ function renderChart(runs) {
     const mod = run.request.modulation;
     const color = seriesColor(run, idx, colors);
 
-    // Theoretical dashed curve
-    const theoryPts = run.points
-      .filter((p) => p.theoretical_ber > 0)
-      .map((p) => `${xScale(p.ebno_db).toFixed(1)},${yScale(p.theoretical_ber).toFixed(1)}`)
-      .join(" ");
+    // Theoretical dashed curve (BER view only)
+    const theoryPts =
+      chartMetric === "ber"
+        ? run.points
+            .filter((p) => p.theoretical_ber > 0)
+            .map((p) => `${xScale(p.ebno_db).toFixed(1)},${yScale(p.theoretical_ber).toFixed(1)}`)
+            .join(" ")
+        : "";
     if (theoryPts) {
       dataLayer.appendChild(
         el("polyline", {
@@ -1497,10 +1591,11 @@ function renderChart(runs) {
       );
     }
 
-    // Observed solid curve (skip 0 BER points on log line)
+    // Observed solid curve for active metric (BER, BLER, or Goodput)
     const obsPts = run.points
-      .filter((p) => p.observed_ber > 0)
-      .map((p) => `${xScale(p.ebno_db).toFixed(1)},${yScale(p.observed_ber).toFixed(1)}`)
+      .map((p) => ({ ebno: p.ebno_db, val: pointMetricValue(run, p) }))
+      .filter((d) => d.val !== null && (chartMetric === "goodput" || d.val > 0))
+      .map((d) => `${xScale(d.ebno).toFixed(1)},${yScale(d.val).toFixed(1)}`)
       .join(" ");
     const displayName = runDisplayName(run);
     if (obsPts) {
@@ -1557,10 +1652,14 @@ function renderChart(runs) {
 
     // Data point circles (concentric minimal style; no glow) + 95% Wilson CI whiskers
     for (const pt of run.points) {
+      const mVal = pointMetricValue(run, pt);
+      if (mVal === null) continue;
       const cx = xScale(pt.ebno_db);
-      const cy = pt.observed_ber > 0 ? yScale(pt.observed_ber) : H - pad.bottom - 5;
-      const [ciLow, ciHigh] = wilsonCI95(pt.error_count, pt.bit_count);
-      if (pt.observed_ber > 0 && ciHigh > 0 && ciLow > 0) {
+      const cy = chartMetric === "goodput" || mVal > 0 ? yScale(mVal) : H - pad.bottom - 5;
+      const ciErrs = chartMetric === "bler" ? pt.block_error_count || 0 : pt.error_count;
+      const ciN = chartMetric === "bler" ? pt.block_count || 0 : pt.bit_count;
+      const [ciLow, ciHigh] = wilsonCI95(ciErrs, ciN);
+      if (chartMetric !== "goodput" && mVal > 0 && ciHigh > 0 && ciLow > 0) {
         const yTop = yScale(ciHigh);
         const yBot = yScale(ciLow);
         if (Math.abs(yBot - yTop) > 2) {
@@ -1575,7 +1674,7 @@ function renderChart(runs) {
           );
         }
       }
-      if (pt.low_error_warning) {
+      if (pt.low_error_warning && chartMetric === "ber") {
         dataLayer.appendChild(
           el("circle", {
             cx,
@@ -1592,7 +1691,7 @@ function renderChart(runs) {
         cx,
         cy,
         r: 4,
-        fill: pt.observed_ber > 0 ? color : colors.chartBg,
+        fill: chartMetric === "goodput" || mVal > 0 ? color : colors.chartBg,
         stroke: color,
         "stroke-width": 2,
         style: "cursor:pointer",
@@ -1703,6 +1802,13 @@ chartEl.addEventListener("dblclick", resetZoom);
 zoomInBtn.addEventListener("click", () => zoomAt(0.7));
 zoomOutBtn.addEventListener("click", () => zoomAt(1.4));
 zoomResetBtn.addEventListener("click", resetZoom);
+metricBtns.forEach((btn) => {
+  btn.addEventListener("click", () => {
+    chartMetric = btn.dataset.metric || "ber";
+    metricBtns.forEach((b) => b.classList.toggle("active", b === btn));
+    if (currentRuns.length) renderChart(currentRuns);
+  });
+});
 
 themeToggleBtn.addEventListener("click", () => {
   const current = document.documentElement.getAttribute("data-theme") || "dark";
