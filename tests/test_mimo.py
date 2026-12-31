@@ -20,3 +20,5 @@ def test_alamouti_2x2_beats_siso_rayleigh() -> None:
     # Spatial diversity (order 4 vs 1) should strongly lower BER at 9 dB.
     assert res.points[1].alamouti_2x2_ber < res.points[1].siso_ber
     assert res.points[1].alamouti_2x2_ber < res.points[0].alamouti_2x2_ber
+    assert 0.0 <= res.points[0].spatial_mux_2x2_ber <= 1.0
+    assert res.points[1].spatial_mux_2x2_ber < res.points[0].spatial_mux_2x2_ber
