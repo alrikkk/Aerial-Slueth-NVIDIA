@@ -31,7 +31,7 @@ from sionna_link_lab.models import (
     SweepPoint,
 )
 from sionna_link_lab.neural_demapper import benchmark_neural_demapper
-from sionna_link_lab.ofdm import TdlModel, run_ofdm_tdl_sweep
+from sionna_link_lab.ofdm import CsiMode, TdlModel, run_ofdm_tdl_sweep
 from sionna_link_lab.simulator import collect_package_versions
 from sionna_link_lab.storage import RunStore
 
@@ -48,7 +48,9 @@ class OfdmRequest(BaseModel):
     ebno_db_step: float = Field(default=3.0, ge=0.5, le=10.0)
     batch_size: int = Field(default=16, ge=4, le=128)
     delay_spread_ns: float = Field(default=100.0, ge=10.0, le=1000.0)
+    speed_mps: float = Field(default=3.0, ge=0.0, le=100.0)
     perfect_csi: bool = True
+    csi_mode: CsiMode | None = None
     seed: int = Field(default=42, ge=0, le=2**32 - 1)
 
 
@@ -261,14 +263,17 @@ def create_app(
             ebno_db_values=ebnos,
             batch_size=request.batch_size,
             delay_spread_ns=request.delay_spread_ns,
+            speed_mps=request.speed_mps,
             perfect_csi=request.perfect_csi,
+            csi_mode=request.csi_mode,
             seed=request.seed,
         )
+        csi_tag = res.csi_mode.upper()
         saved = _save_experiment_run(
             run_store,
             modulation=request.modulation,
             channel_tag=f"tdl-{request.tdl_model.lower()}",
-            label=f"OFDM TDL-{request.tdl_model} ({'CSI' if request.perfect_csi else 'LS'})",
+            label=f"OFDM TDL-{request.tdl_model} ({csi_tag}, {request.speed_mps:g} m/s)",
             ebno_db_start=request.ebno_db_start,
             ebno_db_stop=request.ebno_db_stop,
             ebno_db_step=request.ebno_db_step,
@@ -279,8 +284,10 @@ def create_app(
                 "experiment": "ofdm",
                 "tdl_model": request.tdl_model,
                 "delay_spread_ns": str(request.delay_spread_ns),
+                "speed_mps": str(request.speed_mps),
                 "batch_size": str(request.batch_size),
-                "perfect_csi": str(request.perfect_csi).lower(),
+                "perfect_csi": str(res.perfect_csi).lower(),
+                "csi_mode": res.csi_mode,
             },
             points=[
                 SweepPoint(
