@@ -11,13 +11,15 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from sionna_link_lab.theory import bits_per_symbol
 
-Modulation = Literal["qpsk", "16qam", "64qam"]
-Coding = Literal["uncoded", "ldpc"]
+Modulation = Literal["qpsk", "16qam", "64qam", "256qam", "1024qam"]
+Coding = Literal["uncoded", "ldpc", "polar"]
 Channel = Literal["awgn", "rayleigh", "rician"]
+PolarDecoderType = Literal["SC", "SCL"]
 
 LDPC_INFO_BITS = 500
 LDPC_CODE_BITS = 1_000
 LDPC_CODE_RATE = LDPC_INFO_BITS / LDPC_CODE_BITS
+POLAR_INFO_BITS = 100
 
 MIN_EBNO_DB = -10.0
 MAX_EBNO_DB = 30.0
@@ -48,9 +50,31 @@ class SimulationRequest(BaseModel):
         ge=0.2,
         le=0.95,
         description=(
-            "Target 5G LDPC code rate (e.g., 0.5, 0.6667, 0.75, 0.8333). "
+            "Target 5G LDPC / Polar code rate (e.g., 0.5, 0.6667, 0.75, 0.8333). "
             "Ignored when coding='uncoded'."
         ),
+    )
+    ldpc_iterations: int = Field(
+        default=20,
+        ge=1,
+        le=60,
+        description="Belief-propagation iterations for 5G LDPC decoding.",
+    )
+    ldpc_k: int = Field(
+        default=LDPC_INFO_BITS,
+        ge=100,
+        le=2000,
+        description="Information block length k for 5G LDPC (default 500).",
+    )
+    polar_decoder_type: PolarDecoderType = Field(
+        default="SCL",
+        description="5G Polar decoder type: SC or SCL (list_size=8).",
+    )
+    harq_max_tx: int = Field(
+        default=1,
+        ge=1,
+        le=4,
+        description="Max HARQ Chase Combining transmissions per code block (1 = no HARQ).",
     )
     channel: Channel = Field(
         default="awgn",
@@ -126,10 +150,16 @@ class SimulationRequest(BaseModel):
 
         k = bits_per_symbol(self.modulation)
         if self.coding == "ldpc":
-            if self.bit_count % LDPC_INFO_BITS != 0:
+            if self.bit_count % self.ldpc_k != 0:
                 raise ValueError(
                     f"bit_count ({self.bit_count}) must be a multiple of "
-                    f"{LDPC_INFO_BITS} for 5G LDPC coding."
+                    f"{self.ldpc_k} for 5G LDPC coding."
+                )
+        elif self.coding == "polar":
+            if self.bit_count % POLAR_INFO_BITS != 0:
+                raise ValueError(
+                    f"bit_count ({self.bit_count}) must be a multiple of "
+                    f"{POLAR_INFO_BITS} for 5G Polar coding."
                 )
         elif self.bit_count % k != 0:
             raise ValueError(
