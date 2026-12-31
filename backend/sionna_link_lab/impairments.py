@@ -44,11 +44,70 @@ def apply_adc_quantization(symbols, num_bits: int, clip_sigma: float = 3.0):
     return torch.complex(_quant(symbols.real, real_std), _quant(symbols.imag, imag_std))
 
 
+def apply_pa_rapp(symbols, smoothness: float = 2.0, input_backoff_db: float = 3.0):
+    """Apply Rapp solid-state power amplifier AM/AM nonlinearity.
+
+    g(A) = A / (1 + (A / A_sat)^(2p))^(1 / (2p)), normalized to unit RMS input.
+    """
+    import torch
+
+    if smoothness <= 0.0:
+        raise ValueError("smoothness must be positive.")
+    rms = torch.clamp(torch.sqrt((symbols.abs().square()).mean()), min=1e-6)
+    a_sat = rms * (10.0 ** (input_backoff_db / 20.0))
+    amp = symbols.abs()
+    denom = (1.0 + (amp / a_sat).pow(2.0 * smoothness)).pow(1.0 / (2.0 * smoothness))
+    gain = 1.0 / denom
+    return symbols * gain
+
+
+def apply_cfo(symbols, cfo_rad_per_sym: float):
+    """Apply linear Carrier Frequency Offset phase ramp exp(j * n * cfo_rad_per_sym)."""
+    import torch
+
+    if cfo_rad_per_sym == 0.0:
+        return symbols
+    flat_n = torch.arange(symbols.shape[-1], device=symbols.device, dtype=symbols.real.dtype)
+    phase = flat_n * cfo_rad_per_sym
+    rot = torch.complex(torch.cos(phase), torch.sin(phase))
+    return symbols * rot
+
+
+def apply_iq_imbalance(symbols, amp_imbalance_db: float = 0.0, phase_imbalance_deg: float = 0.0):
+    """Apply receiver I/Q gain and quadrature phase mismatch."""
+    import math
+    import torch
+
+    if amp_imbalance_db == 0.0 and phase_imbalance_deg == 0.0:
+        return symbols
+    g = 10.0 ** (amp_imbalance_db / 20.0)
+    phi = math.radians(phase_imbalance_deg)
+    re = symbols.real
+    im = symbols.imag
+    y_re = re * (1.0 + g) * 0.5
+    y_im = im * (1.0 - 0.5 * (1.0 - g)) * math.cos(phi) + re * math.sin(phi) * 0.5
+    return torch.complex(y_re / max(1e-6, (1.0 + g) * 0.5), y_im)
+
+
+def compute_evm(ideal_symbols, impaired_symbols) -> tuple[float, float]:
+    """Return ``(evm_rms_pct, evm_db)`` between ideal and impaired symbols."""
+    import math
+    import torch
+
+    err_pow = (impaired_symbols - ideal_symbols).abs().square().mean().item()
+    ref_pow = max(1e-12, ideal_symbols.abs().square().mean().item())
+    evm_rms = math.sqrt(max(0.0, err_pow / ref_pow))
+    evm_db = 20.0 * math.log10(max(evm_rms, 1e-12))
+    return round(evm_rms * 100.0, 3), round(evm_db, 3)
+
+
 @dataclass(frozen=True)
 class ImpairmentPoint:
     ebno_db: float
     ideal_ber: float
     impaired_ber: float
+    evm_pct: float = 0.0
+    evm_db: float = -100.0
 
 
 def compare_impairments(
@@ -57,16 +116,26 @@ def compare_impairments(
     bit_count: int = 100_000,
     phase_noise_std_rad: float = 0.0,
     adc_bits: int | None = None,
+    pa_backoff_db: float | None = None,
+    pa_smoothness: float = 2.0,
+    cfo_rad_per_sym: float = 0.0,
+    iq_amp_db: float = 0.0,
+    iq_phase_deg: float = 0.0,
     seed: int = 42,
     constellation_sample_size: int = 0,
 ) -> list[ImpairmentPoint]:
-    """Compare ideal AWGN BER against phase-noise and/or ADC-impaired BER."""
+    """Compare ideal AWGN BER against RF hardware impairments."""
     points, _ = compare_impairments_with_constellation(
         modulation=modulation,
         ebno_db_values=ebno_db_values,
         bit_count=bit_count,
         phase_noise_std_rad=phase_noise_std_rad,
         adc_bits=adc_bits,
+        pa_backoff_db=pa_backoff_db,
+        pa_smoothness=pa_smoothness,
+        cfo_rad_per_sym=cfo_rad_per_sym,
+        iq_amp_db=iq_amp_db,
+        iq_phase_deg=iq_phase_deg,
         seed=seed,
         constellation_sample_size=constellation_sample_size,
     )
@@ -79,10 +148,15 @@ def compare_impairments_with_constellation(
     bit_count: int = 100_000,
     phase_noise_std_rad: float = 0.0,
     adc_bits: int | None = None,
+    pa_backoff_db: float | None = None,
+    pa_smoothness: float = 2.0,
+    cfo_rad_per_sym: float = 0.0,
+    iq_amp_db: float = 0.0,
+    iq_phase_deg: float = 0.0,
     seed: int = 42,
     constellation_sample_size: int = 400,
 ) -> tuple[list[ImpairmentPoint], list[dict[str, float]]]:
-    """Return impairment BER sweep points plus a sample of impaired I/Q symbols."""
+    """Return impairment BER/EVM sweep points plus a sample of impaired I/Q symbols."""
     from sionna.phy import config
     from sionna.phy.channel import AWGN
     from sionna.phy.mapping import BinarySource, Demapper, Mapper
@@ -103,6 +177,7 @@ def compare_impairments_with_constellation(
 
     bits = source([1, bit_count])
     syms = mapper(bits)
+    tx_syms = apply_pa_rapp(syms, smoothness=pa_smoothness, input_backoff_db=pa_backoff_db) if pa_backoff_db is not None else syms
 
     points: list[ImpairmentPoint] = []
     constellation: list[dict[str, float]] = []
@@ -112,11 +187,16 @@ def compare_impairments_with_constellation(
         ideal_dec = demapper(rx, no)
         ideal_ber = float((bits != ideal_dec).float().mean().item())
 
-        imp_rx = rx
+        imp_rx = channel(tx_syms, no) if pa_backoff_db is not None else rx
+        if cfo_rad_per_sym != 0.0:
+            imp_rx = apply_cfo(imp_rx, cfo_rad_per_sym)
         if phase_noise_std_rad > 0.0:
             imp_rx = apply_phase_noise(imp_rx, phase_noise_std_rad)
+        if iq_amp_db != 0.0 or iq_phase_deg != 0.0:
+            imp_rx = apply_iq_imbalance(imp_rx, iq_amp_db, iq_phase_deg)
         if adc_bits is not None:
             imp_rx = apply_adc_quantization(imp_rx, adc_bits)
+        evm_pct, evm_db = compute_evm(syms, imp_rx)
         imp_dec = demapper(imp_rx, no)
         imp_ber = float((bits != imp_dec).float().mean().item())
 
@@ -132,6 +212,8 @@ def compare_impairments_with_constellation(
                 ebno_db=float(ebno_db),
                 ideal_ber=ideal_ber,
                 impaired_ber=imp_ber,
+                evm_pct=evm_pct,
+                evm_db=evm_db,
             )
         )
     return points, constellation
