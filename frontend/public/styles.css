@@ -566,6 +566,12 @@ button:disabled {
   border-color: var(--border-strong);
 }
 
+.metric-btn.active {
+  background: var(--accent);
+  color: var(--accent-text);
+  border-color: var(--accent);
+}
+
 .zoom-hint {
   margin-top: 8px;
   font-size: 0.75rem;
