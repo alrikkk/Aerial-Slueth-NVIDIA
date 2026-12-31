@@ -49,6 +49,8 @@ def run_ofdm_tdl_sweep(
     speed_mps: float = 3.0,
     perfect_csi: bool = True,
     csi_mode: CsiMode | None = None,
+    scs_khz: float = 30.0,
+    cp_length: int = 6,
     seed: int = 42,
 ) -> OfdmSweepResult:
     """Run a seeded SISO OFDM sweep over a 3GPP TDL-A/B/C multipath channel.
@@ -94,10 +96,10 @@ def run_ofdm_tdl_sweep(
         rg = ResourceGrid(
             num_ofdm_symbols=14,
             fft_size=64,
-            subcarrier_spacing=30e3,
+            subcarrier_spacing=scs_khz * 1e3,
             num_tx=1,
             num_streams_per_tx=1,
-            cyclic_prefix_length=6,
+            cyclic_prefix_length=cp_length,
             num_guard_carriers=(5, 6),
             dc_null=True,
             pilot_pattern="kronecker",
