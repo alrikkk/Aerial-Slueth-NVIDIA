@@ -408,6 +408,10 @@ button:disabled {
   grid-template-columns: repeat(5, 1fr);
 }
 
+.mode-tabs-6 {
+  grid-template-columns: repeat(6, 1fr);
+}
+
 .constellation-wrap {
   display: flex;
   justify-content: center;
