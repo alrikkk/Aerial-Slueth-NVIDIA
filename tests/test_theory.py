@@ -11,8 +11,10 @@ def test_bits_per_symbol() -> None:
     assert bits_per_symbol("qpsk") == 2
     assert bits_per_symbol("16qam") == 4
     assert bits_per_symbol("64qam") == 6
+    assert bits_per_symbol("256qam") == 8
+    assert bits_per_symbol("1024qam") == 10
     with pytest.raises(ValueError, match="Unsupported modulation"):
-        bits_per_symbol("256qam")
+        bits_per_symbol("4096qam")
 
 
 def test_qpsk_reference_values() -> None:
