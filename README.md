@@ -56,11 +56,11 @@ Open `http://127.0.0.1:3000`. OpenAPI docs are at `http://127.0.0.1:8000/docs`. 
 | Mode | What it runs | Reference / Output |
 | --- | --- | --- |
 | **Link Sweep** (`POST /api/simulations`) | Uncoded or 5G LDPC (`k=500`, `r=1/2, 2/3, 3/4, 5/6`) with BLER/FER tracking for QPSK, 16-QAM, and 64-QAM over AWGN, Rayleigh, or Rician flat fading (perfect CSI). Optional adaptive `target_errors` batching. | Exact/MGF analytical BER, 95% Wilson CIs, `< 100`-error variance flag, `git_sha` provenance, saved to SQLite |
-| **OFDM + 3GPP TDL** (`POST /api/experiments/ofdm`) | 64-subcarrier, 14-symbol NR-like slot over TDL-A/B/C multipath with Kronecker pilots, LMMSE equalization, and perfect CSI or LS estimation. | Simulated BER vs. `Eb/N0` |
+| **OFDM + 3GPP TDL** (`POST /api/experiments/ofdm`) | 64-subcarrier, 14-symbol NR-like slot over TDL-A/B/C multipath with Kronecker pilots, Doppler `speed_mps` (`0–100 m/s`), LMMSE equalization, and `perfect` / `ls` / `lmmse` CSI modes. | Simulated BER vs. `Eb/N0` |
 | **Neural Demapper** (`POST /api/experiments/neural-demapper`) | Compact PyTorch MLP trained on-the-fly on AWGN symbols. | Side-by-side BER vs. exact classical APP demapper + parameter count and train time |
 | **RF Impairments** (`POST /api/experiments/impairments`) | Multiplicative phase noise and symmetric uniform mid-rise I/Q ADC quantization. | Ideal vs. impaired BER curve + 400-sample I/Q constellation scatter plot |
-| **2×2 MIMO** (`POST /api/experiments/mimo`) | 2×2 Alamouti STBC with MRC combining at equal total `Eb/N0`. | SISO Rayleigh vs. 2×2 Alamouti BER curve |
-| **Dashboard Tools** | Interactive log-scale SVG chart (scroll zoom, drag pan, double-click reset, 95% Wilson CI whiskers), light/dark mode, **Compare QPSK vs 16-QAM**, **Compare LDPC vs Uncoded**, **Overlay** any saved runs, **Load into form**, **CSV/JSON/SVG/2× PNG/Copy LaTeX** export, and delete saved runs. | Zero npm dependencies, CSP + security headers, 1 MB body cap & timeout |
+| **2×2 MIMO** (`POST /api/experiments/mimo`) | 2×2 Alamouti STBC (MRC) and 2×2 Spatial Multiplexing (ZF) at equal total `Eb/N0`. | SISO Rayleigh vs. Alamouti vs. ZF Mux BER curve |
+| **Dashboard Tools** | Interactive chart with **`BER | BLER | Goodput`** toggle (scroll zoom, drag pan, double-click reset, 95% Wilson CI whiskers), light/dark mode, **Compare QPSK vs 16-QAM**, **Compare LDPC vs Uncoded**, **Overlay** any saved runs, **Load into form**, **CSV/JSON/SVG/2× PNG/Copy LaTeX** export, and delete saved runs. | Zero npm dependencies, CSP + security headers, 1 MB body cap & timeout |
 | **Optional RT Experiment** | Standalone Apple Silicon smoke test in `experiments/sionna_rt_llvm_demo.py` using Mitsuba/Dr.Jit's CPU LLVM backend. | Kept out of the main `sionna-no-rt` install |
 
 ## Measured M5 CPU timing
@@ -81,7 +81,7 @@ Sionna 2.2.1 rejects `device="mps"` (`ValueError: Invalid device: mps`), so `alt
 - **`alternate_windows`** — adds isolated `gpu_runner.py` (`probe_nvidia_environment`, `run_gpu_simulation`, `run_with_fallback`) and `windows_gpu_setup.md` without modifying the CPU simulator.
 - `backend/sionna_link_lab/` — FastAPI app, simulation modules, exact analytical BER formulas, lazy SQLite store, Matplotlib PNG export, and CLI.
 - `frontend/` — zero-dependency Node.js static server + reverse proxy (`server.js`) and static dashboard (`public/`).
-- `tests/` — `pytest` suite (**38 tests**) covering theory bounds, input limits, SQLite storage, delete/auth API routes, `.env` precedence, concurrency determinism, LDPC BLER & code-rate sweeps, OFDM/TDL, neural demapper, impairments, 2×2 Alamouti MIMO, plot export, and 5σ checks for QPSK/16-QAM/64-QAM across AWGN, Rayleigh, and Rician.
+- `tests/` — `pytest` suite (**40 tests**) covering theory bounds, input limits, SQLite storage, delete/auth API routes, `.env` precedence, concurrency determinism, CLI `--config` replay, LDPC BLER & code-rate sweeps, OFDM/TDL (incl. Doppler & LMMSE), neural demapper, impairments, 2×2 Alamouti & ZF mux MIMO, plot export, and 5σ checks for QPSK/16-QAM/64-QAM across AWGN, Rayleigh, and Rician.
 - `aerial-verdict.md` — original hardware feasibility analysis, forum notes, and NVIDIA Aerial/AODT requirements.
 
 ### Optional `.env` configuration
@@ -104,7 +104,8 @@ python3 -c "import hashlib; print(hashlib.sha256(b'your-key-here').hexdigest())"
 ```bash
 .venv/bin/sionna-link-lab --modulation qpsk --start 0 --stop 6 --step 2 --bits 100000 --seed 42 --plot qpsk.png
 .venv/bin/sionna-link-lab --modulation 64qam --channel rayleigh --start 0 --stop 16 --step 4 --bits 120000 --target-errors 100 --seed 42
-.venv/bin/sionna-link-lab --modulation qpsk --coding ldpc --start 0 --stop 4 --step 1 --bits 50000 --seed 42 --plot qpsk_ldpc.png
+.venv/bin/sionna-link-lab --modulation qpsk --coding ldpc --code-rate 0.75 --start 0 --stop 4 --step 1 --bits 50000 --seed 42 --plot qpsk_ldpc.png
+.venv/bin/sionna-link-lab --config exported_run.json --no-save --json
 ```
 
 Use `--no-save` to skip SQLite, or `--json` for raw JSON output.
