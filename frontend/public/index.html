@@ -48,12 +48,13 @@
       <aside class="sidebar">
         <section class="card">
           <h2>Parameters</h2>
-          <div class="mode-tabs mode-tabs-5" role="tablist" aria-label="Experiment mode">
+          <div class="mode-tabs mode-tabs-6" role="tablist" aria-label="Experiment mode">
             <button type="button" class="mode-tab active" data-mode="link" role="tab">Link</button>
             <button type="button" class="mode-tab" data-mode="ofdm" role="tab">OFDM</button>
             <button type="button" class="mode-tab" data-mode="neural" role="tab">Neural</button>
             <button type="button" class="mode-tab" data-mode="rf" role="tab">RF</button>
             <button type="button" class="mode-tab" data-mode="mimo" role="tab">MIMO</button>
+            <button type="button" class="mode-tab" data-mode="6g" role="tab">6G</button>
           </div>
 
           <form id="sim-form" class="mode-panel" data-panel="link">
@@ -64,6 +65,8 @@
                   <option value="qpsk">QPSK (2 b/sym)</option>
                   <option value="16qam">16-QAM (4 b/sym)</option>
                   <option value="64qam">64-QAM (6 b/sym)</option>
+                  <option value="256qam">256-QAM (8 b/sym)</option>
+                  <option value="1024qam">1024-QAM (10 b/sym)</option>
                 </select>
               </label>
               <label>
@@ -74,6 +77,8 @@
                   <option value="ldpc-2-3">5G LDPC (r=2/3)</option>
                   <option value="ldpc-3-4">5G LDPC (r=3/4)</option>
                   <option value="ldpc-5-6">5G LDPC (r=5/6)</option>
+                  <option value="polar-scl">5G Polar (SCL, r=1/2)</option>
+                  <option value="polar-sc">5G Polar (SC, r=1/2)</option>
                 </select>
               </label>
             </div>
@@ -116,6 +121,26 @@
               <label>
                 Seed
                 <input name="seed" id="seed" type="number" step="1" min="0" max="4294967295" value="42" required />
+              </label>
+            </div>
+
+            <div class="grid-3">
+              <label>
+                HARQ TX
+                <input name="harq_max_tx" id="harq-max-tx" type="number" min="1" max="4" value="1" />
+              </label>
+              <label>
+                LDPC iter
+                <input name="ldpc_iterations" id="ldpc-iterations" type="number" min="1" max="60" value="20" />
+              </label>
+              <label>
+                LDPC k
+                <select name="ldpc_k" id="ldpc-k">
+                  <option value="200">200</option>
+                  <option value="500" selected>500</option>
+                  <option value="1000">1000</option>
+                  <option value="2000">2000</option>
+                </select>
               </label>
             </div>
 
@@ -219,6 +244,11 @@
               <label>Phase noise (rad)<input name="phase_noise_std_rad" type="number" step="0.02" min="0" max="0.5" value="0.1" required /></label>
               <label>ADC bits (opt.)<input name="adc_bits" type="number" min="1" max="12" value="4" placeholder="none" /></label>
             </div>
+            <div class="grid-3">
+              <label>PA backoff (dB)<input name="pa_backoff_db" type="number" step="0.5" min="-6" max="20" placeholder="off" /></label>
+              <label>CFO (rad/sym)<input name="cfo_rad_per_sym" type="number" step="0.01" min="-0.2" max="0.2" value="0" /></label>
+              <label>I/Q phase (°)<input name="iq_phase_deg" type="number" step="1" min="-30" max="30" value="0" /></label>
+            </div>
             <label>Seed<input name="seed" type="number" min="0" max="4294967295" value="42" required /></label>
             <button type="submit" class="btn-primary">Compare RF Impairments</button>
           </form>
@@ -242,6 +272,26 @@
             </div>
             <label>Seed<input name="seed" type="number" min="0" max="4294967295" value="42" required /></label>
             <button type="submit" class="btn-primary">Compare SISO vs 2x2 Alamouti / Mux</button>
+          </form>
+
+          <form id="lab6g-form" class="mode-panel" data-panel="6g" hidden>
+            <label>
+              6G Experiment
+              <select name="lab_experiment" id="lab6g-select">
+                <option value="papr">PAPR CCDF (OFDM vs DFT-s-OFDM)</option>
+                <option value="otfs">OTFS vs OFDM (High-Doppler 120 m/s)</option>
+                <option value="cdl">3GPP CDL-A (1×2 Spatial SIMO)</option>
+                <option value="ris">RIS Phase Alignment (Random vs Coherent)</option>
+                <option value="mu-mimo">MU-MIMO (2-user ZF vs MMSE Sum-Rate)</option>
+                <option value="shaping">Learned 16-QAM Geometric Shaping</option>
+              </select>
+            </label>
+            <div class="grid-2">
+              <label>Seed<input name="seed" type="number" min="0" max="4294967295" value="42" required /></label>
+              <label>Parameter<input name="param" type="number" step="1" value="32" /></label>
+            </div>
+            <p class="muted" style="margin:0;">Param = RIS elements (RIS), speed m/s (OTFS/CDL), or train steps (Shaping).</p>
+            <button type="submit" class="btn-primary">Run 6G Experiment</button>
           </form>
           <p id="form-error" class="error-text" hidden></p>
         </section>
@@ -273,6 +323,7 @@
                 <button type="button" class="btn-zoom metric-btn active" data-metric="ber">BER</button>
                 <button type="button" class="btn-zoom metric-btn" data-metric="bler">BLER</button>
                 <button type="button" class="btn-zoom metric-btn" data-metric="goodput">Goodput</button>
+                <button type="button" id="axis-toggle-btn" class="btn-zoom" title="Switch X-axis between Eb/N0 and Es/N0">Eb/N0</button>
                 <button type="button" id="zoom-in-btn" class="btn-zoom" title="Zoom in (or scroll wheel)">+</button>
                 <button type="button" id="zoom-out-btn" class="btn-zoom" title="Zoom out">−</button>
                 <button type="button" id="zoom-reset-btn" class="btn-zoom" title="Reset view (or double-click chart)">Reset</button>
@@ -308,6 +359,8 @@
               <button type="button" id="load-config-btn" class="btn-zoom">Load into form</button>
               <button type="button" id="export-csv-btn" class="btn-zoom">Export CSV</button>
               <button type="button" id="export-json-btn" class="btn-zoom">Export JSON</button>
+              <button type="button" id="export-py-btn" class="btn-zoom">Export .py</button>
+              <button type="button" id="export-mcs-btn" class="btn-zoom">Export MCS</button>
               <button type="button" id="export-svg-btn" class="btn-zoom">Export SVG</button>
               <button type="button" id="export-png-btn" class="btn-zoom">Export PNG</button>
               <button type="button" id="copy-latex-btn" class="btn-zoom">Copy LaTeX</button>
@@ -315,6 +368,7 @@
             </div>
           </div>
           <div id="metadata-grid" class="meta-grid"></div>
+          <div id="diff-box" class="warning-box" hidden></div>
         </div>
 
         <div class="card">
