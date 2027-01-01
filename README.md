@@ -82,7 +82,7 @@ Sionna 2.2.1 rejects `device="mps"` (`ValueError: Invalid device: mps`), so `alt
 - **`alternate_windows`** — adds isolated `gpu_runner.py` (`probe_nvidia_environment`, `run_gpu_simulation`, `run_with_fallback`) and `windows_gpu_setup.md` without modifying the CPU simulator.
 - `backend/sionna_link_lab/` — FastAPI app, simulation modules, exact analytical BER formulas, lazy SQLite store, Matplotlib PNG export, and CLI.
 - `frontend/` — zero-dependency Node.js static server + reverse proxy (`server.js`) and static dashboard (`public/`).
-- `tests/` — `pytest` suite (**46 tests**) covering theory bounds (`QPSK–1024-QAM`), input limits, SQLite storage, delete/auth API routes, `.env` precedence, concurrency determinism, CLI `--config` replay, 5G Polar & HARQ Chase Combining, LDPC BLER/code-rate/k/iter sweeps, OFDM/TDL (incl. Doppler & LMMSE), neural demapper, RF impairments (EVM/PA/CFO/IQ), 2×2 Alamouti/ZF/LMMSE MIMO, 6G Lab (`PAPR`, `OTFS`, `CDL`, `RIS`, `MU-MIMO`, `Shaping`), and plot export.
+- `tests/` — `pytest` suite (**47 tests**) covering theory bounds (`QPSK–1024-QAM`), input limits, SQLite storage, delete/auth API routes, `.env` precedence, concurrency determinism, CLI `--config` replay, 5G Polar & HARQ Chase Combining, LDPC BLER/code-rate/k/iter sweeps, OFDM/TDL (incl. Doppler & LMMSE), neural demapper, RF impairments (EVM/PA/CFO/IQ), 2×2 Alamouti/ZF/LMMSE MIMO, 6G Lab (`PAPR`, `OTFS`, `CDL`, `RIS`, `MU-MIMO`, `Shaping`), 14-endpoint smoke test, and plot export.
 - `aerial-verdict.md` — original hardware feasibility analysis, forum notes, and NVIDIA Aerial/AODT requirements.
 
 ### Optional `.env` configuration
