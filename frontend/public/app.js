@@ -20,6 +20,7 @@ const modePanels = document.querySelectorAll(".mode-panel");
 const runBtn = document.getElementById("run-btn");
 const compareBtn = document.getElementById("compare-btn");
 const compareLdpcBtn = document.getElementById("compare-ldpc-btn");
+const compareHarqBtn = document.getElementById("compare-harq-btn");
 const overlayRunsBtn = document.getElementById("overlay-runs-btn");
 const loadConfigBtn = document.getElementById("load-config-btn");
 const exportCsvBtn = document.getElementById("export-csv-btn");
@@ -107,6 +108,11 @@ function handleExportPy() {
     `    ebno_db_stop=${Number(r.ebno_db_stop ?? 8)},`,
     `    ebno_db_step=${Number(r.ebno_db_step ?? 1)},`,
     `    bit_count=${Number(r.bit_count ?? 100000)},`,
+    `    ldpc_iterations=${Number(r.ldpc_iterations ?? 20)},`,
+    `    ldpc_k=${Number(r.ldpc_k ?? 500)},`,
+    `    polar_decoder_type=${JSON.stringify(r.polar_decoder_type || "SCL")},`,
+    `    rician_k_db=${Number(r.rician_k_db ?? 6)},`,
+    `    target_errors=${r.target_errors ?? "None"},`,
     `    harq_max_tx=${Number(r.harq_max_tx ?? 1)},`,
     `    seed=${Number(r.seed ?? 42)},`,
     ")",
@@ -151,6 +157,8 @@ async function handleLab6gSubmit(event) {
   try {
     const fd = new FormData(lab6gFormEl);
     const exp = String(fd.get("lab_experiment"));
+    const mod = String(fd.get("modulation") || "qpsk");
+    const cdlModel = String(fd.get("cdl_model") || "A");
     const seed = Number(fd.get("seed") || 42);
     const param = Number(fd.get("param") || 32);
 
@@ -158,61 +166,61 @@ async function handleLab6gSubmit(event) {
       const res = await apiJson("/api/experiments/papr", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ modulation: "16qam", fft_size: 64, num_symbols: 512, seed }),
+        body: JSON.stringify({ modulation: mod, fft_size: 64, num_symbols: 512, seed }),
       });
-      const r1 = makeSyntheticRun("ofdm-papr", "16qam", "uncoded", "papr", seed, 0, `OFDM (med ${res.ofdm_median_papr_db} dB)`,
+      const r1 = makeSyntheticRun("ofdm-papr", mod, "uncoded", "papr", seed, 0, `OFDM (med ${res.ofdm_median_papr_db} dB)`,
         res.points.map((p) => ({ ebno_db: p.threshold_db, bit_count: res.num_symbols, error_count: Math.round(p.ofdm_ccdf * res.num_symbols), observed_ber: p.ofdm_ccdf, theoretical_ber: 0, theoretical_sigma: 0, low_error_warning: null })));
-      const r2 = makeSyntheticRun("dfts-papr", "16qam", "uncoded", "papr", seed, 0, `DFT-s-OFDM (med ${res.dfts_median_papr_db} dB)`,
+      const r2 = makeSyntheticRun("dfts-papr", mod, "uncoded", "papr", seed, 0, `DFT-s-OFDM (med ${res.dfts_median_papr_db} dB)`,
         res.points.map((p) => ({ ebno_db: p.threshold_db, bit_count: res.num_symbols, error_count: Math.round(p.dfts_ofdm_ccdf * res.num_symbols), observed_ber: p.dfts_ofdm_ccdf, theoretical_ber: 0, theoretical_sigma: 0, low_error_warning: null })));
       renderRuns([r1, r2]);
-      chartTitleEl.textContent = "PAPR CCDF — OFDM vs. DFT-s-OFDM (Threshold dB on X-axis)";
+      chartTitleEl.textContent = `PAPR CCDF (${mod.toUpperCase()}) — OFDM vs. DFT-s-OFDM`;
     } else if (exp === "otfs") {
       const res = await apiJson("/api/experiments/otfs", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ modulation: "qpsk", speed_mps: param || 120, seed }),
+        body: JSON.stringify({ modulation: mod, speed_mps: param || 120, seed }),
       });
-      const r1 = makeSyntheticRun("otfs", "qpsk", "uncoded", "otfs", seed, res.runtime_seconds, `OTFS (${res.speed_mps} m/s)`,
+      const r1 = makeSyntheticRun("otfs", mod, "uncoded", "otfs", seed, res.runtime_seconds, `OTFS (${res.speed_mps} m/s)`,
         res.points.map((p) => ({ ebno_db: p.ebno_db, bit_count: 10000, error_count: Math.round(p.otfs_ber * 10000), observed_ber: p.otfs_ber, theoretical_ber: 0, theoretical_sigma: 0, low_error_warning: null })));
-      const r2 = makeSyntheticRun("otfs-ofdm", "qpsk", "uncoded", "ofdm", seed, res.runtime_seconds, `OFDM (${res.speed_mps} m/s)`,
+      const r2 = makeSyntheticRun("otfs-ofdm", mod, "uncoded", "ofdm", seed, res.runtime_seconds, `OFDM (${res.speed_mps} m/s)`,
         res.points.map((p) => ({ ebno_db: p.ebno_db, bit_count: 10000, error_count: Math.round(p.ofdm_ber * 10000), observed_ber: p.ofdm_ber, theoretical_ber: 0, theoretical_sigma: 0, low_error_warning: null })));
       renderRuns([r1, r2]);
-      chartTitleEl.textContent = `OTFS vs. OFDM — Doubly-Selective Channel (${res.speed_mps} m/s)`;
+      chartTitleEl.textContent = `OTFS vs. OFDM (${mod.toUpperCase()}) — Doubly-Selective (${res.speed_mps} m/s)`;
     } else if (exp === "cdl") {
       const res = await apiJson("/api/experiments/cdl", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ modulation: "qpsk", cdl_model: "A", speed_mps: Math.max(0, Math.min(300, param || 3)), seed }),
+        body: JSON.stringify({ modulation: mod, cdl_model: cdlModel, speed_mps: Math.max(0, Math.min(300, param || 3)), seed }),
       });
-      const r1 = makeSyntheticRun("cdl-a", "qpsk", "uncoded", "cdl-a", seed, res.runtime_seconds, `CDL-A 1×2 (${res.speed_mps} m/s)`,
+      const r1 = makeSyntheticRun(`cdl-${cdlModel.toLowerCase()}`, mod, "uncoded", `cdl-${cdlModel.toLowerCase()}`, seed, res.runtime_seconds, `CDL-${cdlModel} 1×2 (${res.speed_mps} m/s)`,
         res.points.map((p) => ({ ebno_db: p.ebno_db, bit_count: 10000, error_count: Math.round(p.ber * 10000), observed_ber: p.ber, theoretical_ber: 0, theoretical_sigma: 0, low_error_warning: null })));
       renderRuns([r1]);
-      chartTitleEl.textContent = `3GPP CDL-A Spatial 1×2 SIMO-OFDM (${res.speed_mps} m/s)`;
+      chartTitleEl.textContent = `3GPP CDL-${cdlModel} (${mod.toUpperCase()}) Spatial 1×2 SIMO-OFDM (${res.speed_mps} m/s)`;
     } else if (exp === "ris") {
       const nEl = Math.max(4, Math.min(128, Math.round(param || 32)));
       const res = await apiJson("/api/experiments/ris", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ modulation: "qpsk", num_elements: nEl, seed }),
+        body: JSON.stringify({ modulation: mod, num_elements: nEl, seed }),
       });
-      const r1 = makeSyntheticRun("ris-rand", "qpsk", "uncoded", "ris", seed, 0, `Random RIS (N=${nEl})`,
+      const r1 = makeSyntheticRun("ris-rand", mod, "uncoded", "ris", seed, 0, `Random RIS (N=${nEl})`,
         res.points.map((p) => ({ ebno_db: p.ebno_db, bit_count: 60000, error_count: Math.round(p.random_ris_ber * 60000), observed_ber: p.random_ris_ber, theoretical_ber: 0, theoretical_sigma: 0, low_error_warning: null })));
-      const r2 = makeSyntheticRun("ris-coh", "qpsk", "uncoded", "ris", seed, 0, `Coherent RIS (N=${nEl})`,
+      const r2 = makeSyntheticRun("ris-coh", mod, "uncoded", "ris", seed, 0, `Coherent RIS (N=${nEl})`,
         res.points.map((p) => ({ ebno_db: p.ebno_db, bit_count: 60000, error_count: Math.round(p.coherent_ris_ber * 60000), observed_ber: p.coherent_ris_ber, theoretical_ber: 0, theoretical_sigma: 0, low_error_warning: null })));
       renderRuns([r1, r2]);
-      chartTitleEl.textContent = `RIS Phase Alignment — Random vs. Coherent (N=${nEl})`;
+      chartTitleEl.textContent = `RIS Phase Alignment (${mod.toUpperCase()}) — Random vs. Coherent (N=${nEl})`;
     } else if (exp === "mu-mimo") {
       const res = await apiJson("/api/experiments/mu-mimo", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ seed }),
       });
-      const r1 = makeSyntheticRun("mu-zf", "qpsk", "uncoded", "mu-mimo", seed, 0, "MU-MIMO ZF (bps/Hz)",
+      const r1 = makeSyntheticRun("mu-zf", mod, "uncoded", "mu-mimo", seed, 0, "MU-MIMO ZF (bps/Hz)",
         res.points.map((p) => ({ ebno_db: p.snr_db, bit_count: 1000, error_count: 0, observed_ber: p.zf_sum_rate_bps_hz, theoretical_ber: 0, theoretical_sigma: 0, low_error_warning: null })));
-      const r2 = makeSyntheticRun("mu-mmse", "qpsk", "uncoded", "mu-mimo", seed, 0, "MU-MIMO MMSE (bps/Hz)",
+      const r2 = makeSyntheticRun("mu-mmse", mod, "uncoded", "mu-mimo", seed, 0, "MU-MIMO MMSE (bps/Hz)",
         res.points.map((p) => ({ ebno_db: p.snr_db, bit_count: 1000, error_count: 0, observed_ber: p.mmse_sum_rate_bps_hz, theoretical_ber: 0, theoretical_sigma: 0, low_error_warning: null })));
       renderRuns([r1, r2]);
-      chartTitleEl.textContent = "2-User MU-MIMO Sum-Rate (bps/Hz) — ZF vs. MMSE (Linear Values)";
+      chartTitleEl.textContent = "2-User MU-MIMO Sum-Rate (bps/Hz) — ZF vs. MMSE";
     } else if (exp === "shaping") {
       const steps = Math.max(20, Math.min(400, Math.round(param || 120)));
       const res = await apiJson("/api/experiments/shaping", {
@@ -220,6 +228,12 @@ async function handleLab6gSubmit(event) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ebno_db: 10.0, train_steps: steps, seed }),
       });
+      currentRuns = [];
+      chartEl.innerHTML = "";
+      chartLegendEl.innerHTML = "";
+      warningsBoxEl.hidden = true;
+      metadataCardEl.hidden = true;
+      tableBodyEl.innerHTML = `<tr><td colspan="7" class="muted center">Learned 16-pt constellation shown above (${res.train_steps} steps @ ${res.ebno_db} dB).</td></tr>`;
       renderConstellation(res.learned_constellation || [], res.ebno_db, `Shaped BER ${res.shaped_ber_at_ebno} vs uniform ${res.uniform_ber_at_ebno}`);
       chartTitleEl.textContent = `Geometric Shaping (16-pt) — Shaped BER ${res.shaped_ber_at_ebno} vs. Uniform ${res.uniform_ber_at_ebno}`;
       chartMetaEl.textContent = `${res.train_steps} steps @ ${res.ebno_db} dB · learned constellation shown below.`;
@@ -343,8 +357,13 @@ function handleLoadIntoForm() {
     else if (Math.abs(r - 3 / 4) < 0.03) codingVal = "ldpc-3-4";
     else if (Math.abs(r - 5 / 6) < 0.03) codingVal = "ldpc-5-6";
     else codingVal = "ldpc";
+  } else if (codingVal === "polar") {
+    codingVal = req.polar_decoder_type === "SC" ? "polar-sc" : "polar-scl";
   }
   setVal("coding", codingVal);
+  setVal("harq-max-tx", req.harq_max_tx ?? 1);
+  setVal("ldpc-iterations", req.ldpc_iterations ?? 20);
+  setVal("ldpc-k", req.ldpc_k ?? 500);
   const ch = ["awgn", "rayleigh", "rician"].includes(run.channel)
     ? run.channel
     : req.channel || "awgn";
@@ -367,6 +386,7 @@ function setBusy(busy) {
   runBtn.disabled = busy;
   compareBtn.disabled = busy;
   compareLdpcBtn.disabled = busy;
+  if (compareHarqBtn) compareHarqBtn.disabled = busy;
   runBtn.textContent = busy ? "Running…" : "Run Simulation";
 }
 
@@ -557,7 +577,12 @@ async function loadRunsList() {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = `run-item${run.id === activeRunId ? " active" : ""}`;
-      const codingTag = run.coding === "ldpc" ? "LDPC r=1/2" : "uncoded";
+      const codingTag =
+        run.coding === "ldpc"
+          ? "LDPC"
+          : run.coding === "polar"
+            ? "Polar"
+            : "uncoded";
       const color = runColor(run.id);
       if (run.id === activeRunId || selectedRunIds.has(run.id)) {
         btn.style.borderColor = color;
@@ -672,8 +697,9 @@ async function handleCompareLdpc() {
   setBusy(true);
   try {
     const base = readFormPayload();
-    if (base.bit_count % 500 !== 0) {
-      throw new Error("bit_count must be a multiple of 500 to compare LDPC vs. uncoded.");
+    const k = base.ldpc_k || 500;
+    if (base.bit_count % k !== 0) {
+      throw new Error(`bit_count must be a multiple of ldpc_k (${k}) to compare LDPC vs. uncoded.`);
     }
     const labelSuffix = base.label ? ` (${base.label})` : "";
     const uncodedRun = await apiJson("/api/simulations", {
@@ -688,6 +714,37 @@ async function handleCompareLdpc() {
     });
     activeRunId = ldpcRun.id;
     renderRuns([uncodedRun, ldpcRun]);
+    await loadRunsList();
+  } catch (err) {
+    showFormError(err.message);
+  } finally {
+    setBusy(false);
+  }
+}
+
+async function handleCompareHarq() {
+  showFormError("");
+  setBusy(true);
+  try {
+    const base = readFormPayload();
+    const coding = base.coding === "polar" ? "polar" : "ldpc";
+    const k = coding === "polar" ? 100 : base.ldpc_k || 500;
+    if (base.bit_count % k !== 0) {
+      throw new Error(`bit_count must be a multiple of ${k} for ${coding.toUpperCase()} HARQ compare.`);
+    }
+    const labelSuffix = base.label ? ` (${base.label})` : "";
+    const tx1 = await apiJson("/api/simulations", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...base, coding, harq_max_tx: 1, label: `${coding.toUpperCase()} 1 TX${labelSuffix}` }),
+    });
+    const tx3 = await apiJson("/api/simulations", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...base, coding, harq_max_tx: 3, label: `${coding.toUpperCase()} HARQ 3 TX${labelSuffix}` }),
+    });
+    activeRunId = tx3.id;
+    renderRuns([tx1, tx3]);
     await loadRunsList();
   } catch (err) {
     showFormError(err.message);
@@ -1109,6 +1166,7 @@ async function handleImpairmentsSubmit(event) {
   try {
     const fd = new FormData(impairmentsFormEl);
     const adcRaw = String(fd.get("adc_bits") || "").trim();
+    const paRaw = String(fd.get("pa_backoff_db") || "").trim();
     const payload = {
       modulation: String(fd.get("modulation")),
       ebno_db_start: Number(fd.get("ebno_db_start")),
@@ -1117,6 +1175,9 @@ async function handleImpairmentsSubmit(event) {
       bit_count: Number(fd.get("bit_count")),
       phase_noise_std_rad: Number(fd.get("phase_noise_std_rad")),
       adc_bits: adcRaw ? Number(adcRaw) : null,
+      pa_backoff_db: paRaw ? Number(paRaw) : null,
+      cfo_rad_per_sym: Number(fd.get("cfo_rad_per_sym") || 0),
+      iq_phase_deg: Number(fd.get("iq_phase_deg") || 0),
       seed: Number(fd.get("seed")),
     };
     const res = await apiJson("/api/experiments/impairments", {
@@ -1158,6 +1219,8 @@ async function handleImpairmentsSubmit(event) {
         theoretical_ber: 0,
         theoretical_sigma: 0,
         low_error_warning: null,
+        evm_pct: p.evm_pct,
+        evm_db: p.evm_db,
       }))
     );
     activeRunId = res.run_id || null;
@@ -1165,7 +1228,12 @@ async function handleImpairmentsSubmit(event) {
     const tags = [];
     if (res.phase_noise_std_rad > 0) tags.push(`phase noise ${res.phase_noise_std_rad} rad`);
     if (res.adc_bits) tags.push(`${res.adc_bits}-bit ADC`);
-    chartTitleEl.textContent = `${res.modulation.toUpperCase()} — Ideal vs. RF Impaired (${tags.join(", ") || "none"})`;
+    if (res.pa_backoff_db !== null && res.pa_backoff_db !== undefined) tags.push(`PA ${res.pa_backoff_db} dB`);
+    if (res.cfo_rad_per_sym) tags.push(`CFO ${res.cfo_rad_per_sym}`);
+    if (res.iq_phase_deg) tags.push(`I/Q ${res.iq_phase_deg}°`);
+    const lastPt = res.points[res.points.length - 1];
+    const evmNote = lastPt && lastPt.evm_pct !== undefined ? ` · EVM ${lastPt.evm_pct}% (${lastPt.evm_db} dB)` : "";
+    chartTitleEl.textContent = `${res.modulation.toUpperCase()} — Ideal vs. RF Impaired (${tags.join(", ") || "none"})${evmNote}`;
     chartLegendEl.innerHTML = `
       <span class="legend-item"><span class="swatch" style="background:var(--qpsk)"></span>Ideal AWGN</span>
       <span class="legend-item"><span class="swatch" style="background:var(--qam16)"></span>Impaired</span>
@@ -1298,14 +1366,34 @@ async function handleMimoSubmit(event) {
         low_error_warning: null,
       }))
     );
+    const lmmseRun = makeSyntheticRun(
+      "lmmse-mux-2x2",
+      res.modulation,
+      "uncoded",
+      "rayleigh",
+      res.seed,
+      res.runtime_seconds,
+      "2x2 Spatial Mux (LMMSE)",
+      res.points.map((p) => ({
+        ebno_db: p.ebno_db,
+        bit_count: res.bit_count,
+        error_count: Math.round((p.lmmse_mux_2x2_ber || 0) * res.bit_count),
+        observed_ber: p.lmmse_mux_2x2_ber || 0,
+        theoretical_ber: 0,
+        theoretical_sigma: 0,
+        low_error_warning: null,
+      }))
+    );
     activeRunId = res.run_id || null;
-    renderRuns([sisoRun, mimoRun, muxRun]);
-    chartTitleEl.textContent = `${res.modulation.toUpperCase()} — SISO vs. 2×2 Alamouti vs. Spatial Mux (ZF)`;
-    chartMetaEl.textContent = `${res.bit_count.toLocaleString()} bits/point · seed ${res.seed} · ${res.runtime_seconds.toFixed(3)}s on CPU`;
+    renderRuns([sisoRun, mimoRun, muxRun, lmmseRun]);
+    const condNote = res.mean_cond_number ? ` · mean κ(H)=${res.mean_cond_number}` : "";
+    chartTitleEl.textContent = `${res.modulation.toUpperCase()} — SISO vs. Alamouti vs. ZF / LMMSE Mux`;
+    chartMetaEl.textContent = `${res.bit_count.toLocaleString()} bits/point · seed ${res.seed} · ${res.runtime_seconds.toFixed(3)}s on CPU${condNote}`;
     chartLegendEl.innerHTML = `
       <span class="legend-item"><span class="swatch" style="background:${runColor("siso")}"></span>SISO Rayleigh</span>
       <span class="legend-item"><span class="swatch" style="background:${runColor("alamouti-2x2")}"></span>2×2 Alamouti STBC</span>
       <span class="legend-item"><span class="swatch" style="background:${runColor("spatial-mux-2x2")}"></span>2×2 Spatial Mux (ZF)</span>
+      <span class="legend-item"><span class="swatch" style="background:${runColor("lmmse-mux-2x2")}"></span>2×2 Spatial Mux (LMMSE)</span>
     `;
     await loadRunsList();
   } catch (err) {
@@ -1355,8 +1443,8 @@ function renderRuns(runs) {
 }
 
 function computeFullView(runs) {
+  const xs = runs.flatMap((r) => r.points.map((p) => displayX(r, p.ebno_db)));
   const allPoints = runs.flatMap((r) => r.points);
-  const xs = allPoints.map((p) => p.ebno_db);
   const rawXMin = Math.min(...xs);
   const rawXMax = Math.max(...xs);
   const xSpan = rawXMax - rawXMin;
@@ -1496,7 +1584,11 @@ function renderTable(runs) {
     for (const pt of run.points) {
       const status = pt.low_error_warning
         ? `<span class="badge-warn">* Low errors</span>`
-        : `<span class="badge-ok">OK</span>`;
+        : pt.observed_bler !== null && pt.observed_bler !== undefined
+          ? `<span class="badge-ok">BLER ${fmtBer(pt.observed_bler)}</span>`
+          : pt.evm_pct !== undefined
+            ? `<span class="badge-ok">EVM ${pt.evm_pct}%</span>`
+            : `<span class="badge-ok">OK</span>`;
       rows.push(`
         <tr>
           <td>${mod}</td>
@@ -1529,15 +1621,19 @@ function renderChart(runs) {
   const xSpan = Math.max(1e-6, xMax - xMin);
   const ySpan = Math.max(1e-6, maxExp - minExp);
 
-  const isGoodput = chartMetric === "goodput";
+  const isMuMimo = runs.length > 0 && runs.every((r) => r.channel === "mu-mimo");
+  const isPapr = runs.length > 0 && runs.every((r) => r.channel === "papr");
+  const isLinearY = chartMetric === "goodput" || isMuMimo;
   const goodputMax = Math.max(
     1,
-    ...runs.flatMap((r) => r.points.map((p) => goodputBitsPerSym(r, p)))
+    ...runs.flatMap((r) =>
+      r.points.map((p) => (isMuMimo ? p.observed_ber : goodputBitsPerSym(r, p)))
+    )
   ) * 1.1;
 
   const xScale = (x) => pad.left + ((x - xMin) / xSpan) * innerW;
   const yScale = (y) => {
-    if (isGoodput) {
+    if (isLinearY) {
       const t = Math.max(0, Math.min(1, y / goodputMax));
       return pad.top + innerH - t * innerH;
     }
@@ -1553,7 +1649,7 @@ function renderChart(runs) {
   defs.appendChild(clip);
   chartEl.appendChild(defs);
 
-  if (isGoodput) {
+  if (isLinearY) {
     const steps = 5;
     for (let i = 0; i <= steps; i++) {
       const val = (goodputMax * i) / steps;
@@ -1679,7 +1775,7 @@ function renderChart(runs) {
         "font-size": 12,
         "text-anchor": "middle",
       },
-      "Eb/N0 (dB)"
+      isPapr ? "PAPR Threshold (dB)" : isMuMimo ? "SNR (dB)" : xAxisMode === "esno" ? "Es/N0 (dB)" : "Eb/N0 (dB)"
     )
   );
   chartEl.appendChild(
@@ -1693,11 +1789,15 @@ function renderChart(runs) {
         "text-anchor": "middle",
         transform: `rotate(-90 18 ${pad.top + innerH / 2})`,
       },
-      chartMetric === "goodput"
-        ? "Goodput (bits/symbol)"
-        : chartMetric === "bler"
-          ? "Block-Error Rate (log scale)"
-          : "Bit-Error Rate (log scale)"
+      isMuMimo
+        ? "Sum-Rate (bps/Hz)"
+        : isPapr
+          ? "CCDF Pr(PAPR > x)"
+          : chartMetric === "goodput"
+            ? "Goodput (bits/symbol)"
+            : chartMetric === "bler"
+              ? "Block-Error Rate (log scale)"
+              : "Bit-Error Rate (log scale)"
     )
   );
 
@@ -1709,7 +1809,7 @@ function renderChart(runs) {
     const color = seriesColor(run, idx, colors);
     const pts = run.points
       .filter((p) => p.observed_ber > 0)
-      .map((p) => ({ x: xScale(p.ebno_db), y: yScale(p.observed_ber), raw: p }));
+      .map((p) => ({ x: xScale(displayX(run, p.ebno_db)), y: yScale(p.observed_ber), raw: p }));
     return { run, color, displayName: runDisplayName(run), pts };
   });
 
@@ -1742,7 +1842,7 @@ function renderChart(runs) {
     const hits = [];
     for (const meta of lineMeta) {
       for (const pt of meta.run.points) {
-        const px = xScale(pt.ebno_db);
+        const px = xScale(displayX(meta.run, pt.ebno_db));
         const py = pt.observed_ber > 0 ? yScale(pt.observed_ber) : H - pad.bottom - 5;
         if (Math.hypot(px - cx, py - cy) <= 8) {
           hits.push({ meta, pt });
@@ -1790,7 +1890,7 @@ function renderChart(runs) {
       chartMetric === "ber"
         ? run.points
             .filter((p) => p.theoretical_ber > 0)
-            .map((p) => `${xScale(p.ebno_db).toFixed(1)},${yScale(p.theoretical_ber).toFixed(1)}`)
+            .map((p) => `${xScale(displayX(run, p.ebno_db)).toFixed(1)},${yScale(p.theoretical_ber).toFixed(1)}`)
             .join(" ")
         : "";
     if (theoryPts) {
@@ -1810,7 +1910,7 @@ function renderChart(runs) {
     const obsPts = run.points
       .map((p) => ({ ebno: p.ebno_db, val: pointMetricValue(run, p) }))
       .filter((d) => d.val !== null && (chartMetric === "goodput" || d.val > 0))
-      .map((d) => `${xScale(d.ebno).toFixed(1)},${yScale(d.val).toFixed(1)}`)
+      .map((d) => `${xScale(displayX(run, d.ebno)).toFixed(1)},${yScale(d.val).toFixed(1)}`)
       .join(" ");
     const displayName = runDisplayName(run);
     if (obsPts) {
@@ -1869,7 +1969,7 @@ function renderChart(runs) {
     for (const pt of run.points) {
       const mVal = pointMetricValue(run, pt);
       if (mVal === null) continue;
-      const cx = xScale(pt.ebno_db);
+      const cx = xScale(displayX(run, pt.ebno_db));
       const cy = chartMetric === "goodput" || mVal > 0 ? yScale(mVal) : H - pad.bottom - 5;
       const ciErrs = chartMetric === "bler" ? pt.block_error_count || 0 : pt.error_count;
       const ciN = chartMetric === "bler" ? pt.block_count || 0 : pt.bit_count;
@@ -2048,6 +2148,7 @@ impairmentsFormEl.addEventListener("submit", handleImpairmentsSubmit);
 mimoFormEl.addEventListener("submit", handleMimoSubmit);
 compareBtn.addEventListener("click", handleCompare);
 compareLdpcBtn.addEventListener("click", handleCompareLdpc);
+if (compareHarqBtn) compareHarqBtn.addEventListener("click", handleCompareHarq);
 overlayRunsBtn.addEventListener("click", handleOverlaySelected);
 loadConfigBtn.addEventListener("click", handleLoadIntoForm);
 exportCsvBtn.addEventListener("click", handleExportCsv);
@@ -2062,7 +2163,11 @@ lab6gFormEl.addEventListener("submit", handleLab6gSubmit);
 axisToggleBtn.addEventListener("click", () => {
   xAxisMode = xAxisMode === "ebno" ? "esno" : "ebno";
   axisToggleBtn.textContent = xAxisMode === "ebno" ? "Eb/N0" : "Es/N0";
-  if (currentRuns.length) renderChart(currentRuns);
+  if (currentRuns.length) {
+    fullView = computeFullView(currentRuns);
+    view = { ...fullView };
+    renderChart(currentRuns);
+  }
 });
 refreshRunsBtn.addEventListener("click", loadRunsList);
 
