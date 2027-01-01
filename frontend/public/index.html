@@ -153,6 +153,7 @@
               <button type="submit" id="run-btn" class="btn-primary">Run Simulation</button>
               <button type="button" id="compare-btn" class="btn-secondary">Compare QPSK vs 16-QAM</button>
               <button type="button" id="compare-ldpc-btn" class="btn-secondary">Compare LDPC vs Uncoded</button>
+              <button type="button" id="compare-harq-btn" class="btn-secondary">Compare HARQ (3 TX) vs 1 TX</button>
             </div>
           </form>
 
@@ -286,6 +287,26 @@
                 <option value="shaping">Learned 16-QAM Geometric Shaping</option>
               </select>
             </label>
+            <div class="grid-2">
+              <label>
+                Modulation
+                <select name="modulation">
+                  <option value="qpsk">QPSK</option>
+                  <option value="16qam" selected>16-QAM</option>
+                  <option value="64qam">64-QAM</option>
+                </select>
+              </label>
+              <label>
+                CDL Model
+                <select name="cdl_model">
+                  <option value="A">CDL-A (NLOS)</option>
+                  <option value="B">CDL-B (NLOS)</option>
+                  <option value="C">CDL-C (NLOS)</option>
+                  <option value="D">CDL-D (LOS)</option>
+                  <option value="E">CDL-E (LOS)</option>
+                </select>
+              </label>
+            </div>
             <div class="grid-2">
               <label>Seed<input name="seed" type="number" min="0" max="4294967295" value="42" required /></label>
               <label>Parameter<input name="param" type="number" step="1" value="32" /></label>
