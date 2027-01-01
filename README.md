@@ -21,7 +21,7 @@ For the macOS CPU baseline, see the `alternate_macos` branch. Full hardware note
 - `frontend/` — zero-dependency Node.js static server + reverse proxy (`server.js`, CSP + security headers, 1 MB cap, 120s timeout) and browser dashboard (`public/`) with **6 mode tabs (`Link | OFDM | Neural | RF | MIMO | 6G`)**, **`BER | BLER | Goodput`** & **`Eb/N0 ↔ Es/N0`** toggles, 95% Wilson CI whiskers, parameter diff & Δ dB gain readout, **Load into form**, **CSV/JSON/`.py`/MCS/SVG/2× PNG/Copy LaTeX** export, and delete.
 - `notebooks/` — Google Colab T4 notebook (`sionna_link_lab_colab.ipynb`) to run this branch on a free CUDA GPU.
 - `experiments/` — optional standalone Sionna RT LLVM smoke test (`sionna_rt_llvm_demo.py`).
-- `tests/` — `pytest` suite (**48 tests**) including `test_gpu_runner.py`, `test_v030_research.py`, `test_mimo.py`, `test_ofdm.py`, `test_cli_config.py`, and LDPC/Polar/HARQ checks.
+- `tests/` — `pytest` suite (**49 tests**) including `test_gpu_runner.py`, `test_api_smoke.py`, `test_v030_research.py`, `test_mimo.py`, `test_ofdm.py`, `test_cli_config.py`, and LDPC/Polar/HARQ checks.
 
 ## Setup (Windows / NVIDIA GPU)
 
