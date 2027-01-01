@@ -462,6 +462,12 @@ def create_app(
             tags.append(f"pn={request.phase_noise_std_rad}")
         if request.adc_bits is not None:
             tags.append(f"{request.adc_bits}b-adc")
+        if request.pa_backoff_db is not None:
+            tags.append(f"pa={request.pa_backoff_db}dB")
+        if request.cfo_rad_per_sym != 0:
+            tags.append(f"cfo={request.cfo_rad_per_sym}")
+        if request.iq_amp_db != 0 or request.iq_phase_deg != 0:
+            tags.append(f"iq={request.iq_amp_db}dB/{request.iq_phase_deg}deg")
         saved = _save_experiment_run(
             run_store,
             modulation=request.modulation,
@@ -477,6 +483,10 @@ def create_app(
                 "experiment": "rf-impairments",
                 "phase_noise_std_rad": str(request.phase_noise_std_rad),
                 "adc_bits": str(request.adc_bits) if request.adc_bits is not None else "none",
+                "pa_backoff_db": str(request.pa_backoff_db) if request.pa_backoff_db is not None else "none",
+                "cfo_rad_per_sym": str(request.cfo_rad_per_sym),
+                "iq_amp_db": str(request.iq_amp_db),
+                "iq_phase_deg": str(request.iq_phase_deg),
             },
             points=[
                 SweepPoint(
@@ -495,6 +505,10 @@ def create_app(
             "modulation": request.modulation,
             "phase_noise_std_rad": request.phase_noise_std_rad,
             "adc_bits": request.adc_bits,
+            "pa_backoff_db": request.pa_backoff_db,
+            "cfo_rad_per_sym": request.cfo_rad_per_sym,
+            "iq_amp_db": request.iq_amp_db,
+            "iq_phase_deg": request.iq_phase_deg,
             "seed": request.seed,
             "constellation_ebno_db": ebnos[-1],
             "constellation": constellation,
